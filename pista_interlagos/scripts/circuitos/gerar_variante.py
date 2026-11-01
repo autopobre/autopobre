@@ -223,7 +223,9 @@ def montar_pit(base, cfg, V, L, superficie, i0, i1):
     junto = gaussian_filter1d(np.clip((14 - gap) / 8, 0, 1), 5, mode='nearest')
     pz = zd * (1 - junto) + z_main * junto
     T = V[:, [TX_, TY_]]
-    pbank = V[k, BANK_] * (pt[:, 0] * T[k, 0] + pt[:, 1] * T[k, 1]) * junto
+    # (O grade tambem: gerar_pista.montar_pit.)
+    pbank = (V[k, BANK_] * (pt[:, 0] * T[k, 0] + pt[:, 1] * T[k, 1])
+             + V[k, GRADE_] * (pl[:, 0] * T[k, 0] + pl[:, 1] * T[k, 1])) * junto
     main_s = main_s_monotono(ps, main_s, lat, pt, T, k, L)
     lo, hi = -pw_arr / 2, pw_arr / 2
     # Garagens: as da base, no s da faixa nova.

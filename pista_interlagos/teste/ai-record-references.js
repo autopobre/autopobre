@@ -1768,197 +1768,197 @@ export const AI_REFERENCE_TIMES=[
   "circuit": "velocitta",
   "mode": "normal",
   "number": "73",
-  "bestLap": 106.642,
-  "bestRace": 325.575
+  "bestLap": 106.742,
+  "bestRace": 325.717
  },
  {
   "circuit": "velocitta",
   "mode": "normal",
   "number": "00",
-  "bestLap": 112.008,
-  "bestRace": 343.567
+  "bestLap": 113.167,
+  "bestRace": 345.617
  },
  {
   "circuit": "velocitta",
   "mode": "normal",
   "number": "7",
-  "bestLap": 109.142,
-  "bestRace": 340.3
+  "bestLap": 108.867,
+  "bestRace": 337.292
  },
  {
   "circuit": "velocitta",
   "mode": "normal",
   "number": "64",
-  "bestLap": 114.467,
-  "bestRace": 358.308
+  "bestLap": 113.308,
+  "bestRace": 353.792
  },
  {
   "circuit": "velocitta",
   "mode": "normal",
   "number": "2",
-  "bestLap": 108.358,
-  "bestRace": 338.9
+  "bestLap": 107.292,
+  "bestRace": 333.425
  },
  {
   "circuit": "velocitta",
   "mode": "normal",
   "number": "19",
-  "bestLap": 108.233,
-  "bestRace": 330.275
+  "bestLap": 108.2,
+  "bestRace": 330.2
  },
  {
   "circuit": "velocitta",
   "mode": "normal",
   "number": "51",
-  "bestLap": 112.208,
-  "bestRace": 350.475
+  "bestLap": 113.517,
+  "bestRace": 352.767
  },
  {
   "circuit": "velocitta",
   "mode": "normal",
   "number": "93",
-  "bestLap": 108.175,
-  "bestRace": 343.892
+  "bestLap": 107.7,
+  "bestRace": 339.417
  },
  {
   "circuit": "velocitta",
   "mode": "normal",
   "number": "312",
-  "bestLap": 114.458,
-  "bestRace": 357.283
+  "bestLap": 113.733,
+  "bestRace": 355.258
  },
  {
   "circuit": "velocitta",
   "mode": "normal",
   "number": "70",
-  "bestLap": 109.583,
-  "bestRace": 351.792
+  "bestLap": 113.083,
+  "bestRace": 353.258
  },
  {
   "circuit": "velocitta",
   "mode": "normal",
   "number": "9",
-  "bestLap": 114.925,
-  "bestRace": 356.675
+  "bestLap": 114.608,
+  "bestRace": 352.358
  },
  {
   "circuit": "velocitta",
   "mode": "normal",
   "number": "74",
-  "bestLap": 114.483,
-  "bestRace": 358.817
+  "bestLap": 113.992,
+  "bestRace": 356.642
  },
  {
   "circuit": "velocitta",
   "mode": "normal",
   "number": "88",
-  "bestLap": 114.492,
-  "bestRace": 359.792
+  "bestLap": 114.175,
+  "bestRace": 357.575
  },
  {
   "circuit": "velocitta",
   "mode": "normal",
   "number": "42",
-  "bestLap": 114.45,
-  "bestRace": 357.667
+  "bestLap": 114.008,
+  "bestRace": 356.1
  },
  {
   "circuit": "velocitta",
   "mode": "immersive",
   "number": "73",
-  "bestLap": 106.642,
-  "bestRace": 325.575
+  "bestLap": 106.742,
+  "bestRace": 325.717
  },
  {
   "circuit": "velocitta",
   "mode": "immersive",
   "number": "00",
-  "bestLap": 112.008,
-  "bestRace": 343.567
+  "bestLap": 113.167,
+  "bestRace": 345.617
  },
  {
   "circuit": "velocitta",
   "mode": "immersive",
   "number": "7",
-  "bestLap": 109.142,
-  "bestRace": 340.3
+  "bestLap": 108.867,
+  "bestRace": 337.292
  },
  {
   "circuit": "velocitta",
   "mode": "immersive",
   "number": "64",
-  "bestLap": 114.467,
-  "bestRace": 358.308
+  "bestLap": 113.308,
+  "bestRace": 353.792
  },
  {
   "circuit": "velocitta",
   "mode": "immersive",
   "number": "2",
-  "bestLap": 108.358,
-  "bestRace": 338.9
+  "bestLap": 107.292,
+  "bestRace": 333.425
  },
  {
   "circuit": "velocitta",
   "mode": "immersive",
   "number": "19",
-  "bestLap": 108.233,
-  "bestRace": 330.275
+  "bestLap": 108.2,
+  "bestRace": 330.2
  },
  {
   "circuit": "velocitta",
   "mode": "immersive",
   "number": "51",
-  "bestLap": 112.208,
-  "bestRace": 350.475
+  "bestLap": 113.517,
+  "bestRace": 352.767
  },
  {
   "circuit": "velocitta",
   "mode": "immersive",
   "number": "93",
-  "bestLap": 108.175,
-  "bestRace": 343.892
+  "bestLap": 107.7,
+  "bestRace": 339.417
  },
  {
   "circuit": "velocitta",
   "mode": "immersive",
   "number": "312",
-  "bestLap": 114.458,
-  "bestRace": 357.283
+  "bestLap": 113.733,
+  "bestRace": 355.258
  },
  {
   "circuit": "velocitta",
   "mode": "immersive",
   "number": "70",
-  "bestLap": 109.583,
-  "bestRace": 351.792
+  "bestLap": 113.083,
+  "bestRace": 353.258
  },
  {
   "circuit": "velocitta",
   "mode": "immersive",
   "number": "9",
-  "bestLap": 114.925,
-  "bestRace": 356.675
+  "bestLap": 114.608,
+  "bestRace": 352.358
  },
  {
   "circuit": "velocitta",
   "mode": "immersive",
   "number": "74",
-  "bestLap": 114.483,
-  "bestRace": 358.817
+  "bestLap": 113.992,
+  "bestRace": 356.642
  },
  {
   "circuit": "velocitta",
   "mode": "immersive",
   "number": "88",
-  "bestLap": 114.492,
-  "bestRace": 359.792
+  "bestLap": 114.175,
+  "bestRace": 357.575
  },
  {
   "circuit": "velocitta",
   "mode": "immersive",
   "number": "42",
-  "bestLap": 114.45,
-  "bestRace": 357.667
+  "bestLap": 114.008,
+  "bestRace": 356.1
  },
  {
   "circuit": "chapada",

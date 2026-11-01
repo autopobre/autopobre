@@ -760,7 +760,7 @@ def main():
     if Pb is not None:
         pxy = (Pb - origem[:2]) * escala
         pw = np.clip(np.array(boxes['largura_m']), 6.0, 9.5) * escala
-        pit = montar_pit(pxy, pw, xy, z, E, T, bank, largura, s, L, superficie, vias_dem, origem, base, escala,
+        pit = montar_pit(pxy, pw, xy, z, E, T, bank, grade, largura, s, L, superficie, vias_dem, origem, base, escala,
                          fonte=x.get('fonte_boxes', 'Pit lane: OSM (way 628049496) refinado sobre imagem aérea de 2025; '
                                                     'garagens sob a cobertura, medidas nos transectos.'),
                          garagens_s=boxes['garagens_s'], lado=c.get('lado_boxes', 1), folga_min=c.get('folga_minima_boxes_m'),
@@ -1183,7 +1183,7 @@ def main_s_monotono(ps, main_s, lat, pt, T, k, L):
     return np.interp(ps, a_s, a_u) % L
 
 
-def montar_pit(pxy, pw, xy, z, E, T, bank, largura, s, L, superficie, vias_dem, origem, base, escala, fonte, garagens_s,
+def montar_pit(pxy, pw, xy, z, E, T, bank, grade, largura, s, L, superficie, vias_dem, origem, base, escala, fonte, garagens_s,
                lado=1, folga_min=None, trecho_folga=None, ponta_folga=1.0):
     """Pit lane medido (Cascavel, Brasilia): perfil do relevo, juntando-se ao plano da pista nas
     pontas. lado: 1 com os boxes a esquerda da pista no sentido da corrida, -1 a direita. trecho_folga: s do pit lane
@@ -1220,7 +1220,10 @@ def montar_pit(pxy, pw, xy, z, E, T, bank, largura, s, L, superficie, vias_dem, 
     junto = gaussian_filter1d(np.clip((14 - gap) / 8, 0, 1), 5, mode='nearest')
     pz = zd * (1 - junto) + z_main * junto
     kb = k
-    pbank = bank[kb] * (pt[:, 0] * T[kb, 0] + pt[:, 1] * T[kb, 1]) * junto
+    # Caimento: o declive do plano da pista ao longo da normal da faixa, o bank e tambem o grade (cruzando a pista em
+    # diagonal numa rampa ela inclina a faixa de lado: no Velocitta, so com o bank, um degrau de 12 cm na saida do grampo).
+    pbank = (bank[kb] * (pt[:, 0] * T[kb, 0] + pt[:, 1] * T[kb, 1])
+             + grade[kb] * (pl[:, 0] * T[kb, 0] + pl[:, 1] * T[kb, 1])) * junto
     main_s = main_s_monotono(ps, main_s, lat, pt, T, k, L)
     lo, hi = -pw / 2, pw / 2
     # Garagens: o predio medido na imagem (telhado claro do lado de dentro do pit).

@@ -23,6 +23,10 @@
 // - a zebra sem buraco no meio (fillKerbs; o usuário: "a zebra começa e depois termina com um buraco no meio,
 //   principalmente em curvas"): entre dois trechos do mesmo lado nenhum buraco de até KERB_HOLE m, nem de até
 //   KERB_BEND_GAP m numa curva, a não ser onde o pit lane ou uma via fechada encosta na borda; nas ruas, como estava;
+// - nenhum degrau de mais de PIT_LEDGE m no asfalto da volta onde a faixa do pit lane passa por cima dele (ali o chão é o
+//   do pit lane, physics.js sample): o caimento do pit lane segue o plano da pista, com o grade (no Velocitta a entrada
+//   cruza a saída do grampo numa descida de 10% e, só com o bank, deixava um degrau de 12 cm onde a suspensão batia no
+//   batente: "IMPACTO" sem nada na frente, pilotos em 31/10/2026);
 // - rodar de novo não muda nada.
 //   node scripts/testar_margens.mjs [circuito...]
 import assert from 'node:assert/strict';
@@ -36,7 +40,7 @@ import {createCurveloData} from '../teste/curvelo-data.js';
 import {lapRoad} from '../teste/open-circuit.js';
 import {lapLineCuts} from '../teste/branch-layout.js';
 
-const RAIL_WAVE=.08,RAIL_KINK=.3,RAIL_GROUND=.2,CREASE=1.2,PLAN_ROUGH=.004,PLAN_MOVE=.5;
+const RAIL_WAVE=.08,RAIL_KINK=.3,RAIL_GROUND=.2,CREASE=1.2,PLAN_ROUGH=.004,PLAN_MOVE=.5,PIT_LEDGE=.05;
 // Each edge's curvature (1/m) station by station, and how much it changes from one to the next (p95).
 const edgeLine=(S,side)=>S.map(p=>[p[1]+p[9]*side*p[4]/2,p[2]+p[10]*side*p[4]/2]);
 const roughness=pts=>{const n=pts.length,k=pts.map((p,i)=>{const a=pts[(i-1+n)%n],b=pts[(i+1)%n],ax=p[0]-a[0],ay=p[1]-a[1],bx=b[0]-p[0],by=b[1]-p[1];return 2*Math.atan2(ax*by-ay*bx,ax*bx+ay*by)/(Math.hypot(ax,ay)+Math.hypot(bx,by)||1);});return pct(k.map((v,i)=>Math.abs(k[(i+1)%n]-v)),.95);};
@@ -155,6 +159,16 @@ for(const id of Object.keys(CIRCUITS)){
   assert(out.rail.wave95<=RAIL_WAVE,`${id}: rail waves ${out.rail.wave95} m (p95)`);
   assert(out.rail.kink<=RAIL_KINK,`${id}: rail kink ${out.rail.kink} m`);
   assert(out.rail.ground<=RAIL_GROUND,`${id}: rail ${out.rail.ground} m off the ground`);
+ }
+ // --- The lap's asphalt under the pit lane's band: neighbours 10 cm apart, across and along, differ only by the slope.
+ if(data.pit){
+  const c=new TestCar(data),A=data.samples,E=.1;let ledge={jump:0};
+  for(let i=0;i<A.length;i++){const p=A[i];c.index=i;
+   for(let d=-p[4]/2;d<=p[4]/2;d+=E){const x=p[1]+p[9]*d,y=p[2]+p[10]*d,q=c.sample(x,y,i);if(q.pitS==null)continue;
+    for(const [ex,ey] of [[p[9]*E,p[10]*E],[p[7]*E,p[8]*E]]){const r=c.sample(x+ex,y+ey,i),jump=Math.abs(r.z-q.z-((q.gx+r.gx)*ex+(q.gy+r.gy)*ey)/2);if(jump>ledge.jump)ledge={jump,s:p[0],d};}}
+  }
+  out.pitLedge=+ledge.jump.toFixed(3);
+  assert(ledge.jump<=PIT_LEDGE,`${id}: a ${(ledge.jump*100).toFixed(0)} cm ledge on the asphalt under the pit lane's band (s ${ledge.s?.toFixed(0)}, d ${ledge.d?.toFixed(1)})`);
  }
  report[id]=out;console.log(id,JSON.stringify(out));
 }
