@@ -18,7 +18,7 @@
 // - The ticket is the account's as it was then (its Google account, sealed in it), and every chunk comes with that
 //   account's session: signed out, deleted, or another account in the browser (one that took a deleted account's
 //   number too), the ticket ends.
-// Only a pilot's best goes in, with its ghost ("ver a volta", later); every lap goes to the lap log. The ticket keeps
+// Only a pilot's best goes in, with its ghost (other pilots signed in may race it: ghosts); every lap goes to the lap log. The ticket keeps
 // no count the server trusts: sent again, an old one would write again, so what an account may write (records, laps,
 // refusals in the panel's events) is counted per hour in the database.
 //
@@ -322,6 +322,28 @@ async function board(request,env,url){
   .map(r=>({apelido:r.apelido,selo:r.selo,volta_ms:r.volta_ms,feito_em:new Date(r.feito_em).toISOString().slice(0,10),meu:me?.id===r.u}));
  return json({recordes:out});
 }
+// The ghosts a signed-in pilot may race (the game's G): a circuit's checked records in a car that kept their ghost, each
+// pilot once by their quickest, quickest first, the pilot's own marked (meu); up to GHOSTS_LISTED, and the pilot's own past
+// them. Only who they are and their time (the game picks the ones quicker than its pilot's best); a ghost comes alone
+// (/fantasma?id=: that record's number), a checked record's, of a pilot with a nickname. The board is public; the ghosts,
+// for who races with an account.
+const GHOSTS_LISTED=100;
+async function ghosts(request,env,url){
+ const s=await signedIn(request,env);if(!s)return notSignedIn();
+ const q=view(url);if(!q?.c)return json({erro:'Pista ou carro inválido.'},400);
+ const rows=(await env.DB.prepare("SELECT r.id,r.usuario_id AS u,u.apelido,r.volta_ms,r.feito_em FROM recordes r JOIN usuarios u ON u.id=r.usuario_id WHERE r.circuito=? AND r.carro=? AND r.selo='conferido' AND r.fantasma IS NOT NULL AND u.apelido IS NOT NULL ORDER BY r.volta_ms,r.feito_em").bind(q.c,q.k).all()).results;
+ const pilots=new Map();for(const r of rows)if(!pilots.has(r.u))pilots.set(r.u,r);
+ const all=[...pilots.values()],listed=all.slice(0,GHOSTS_LISTED),mine=all.find(r=>r.u===s.id);if(mine&&!listed.includes(mine))listed.push(mine);
+ return json({fantasmas:listed.map(r=>({id:r.id,apelido:r.apelido,volta_ms:r.volta_ms,feito_em:new Date(r.feito_em).toISOString().slice(0,10),meu:r.u===s.id}))});
+}
+async function ghostOf(request,env,url){
+ const s=await signedIn(request,env);if(!s)return notSignedIn();
+ const id=Number(url.searchParams.get('id'));if(!Number.isSafeInteger(id)||id<1)return json({erro:'Fantasma inválido.'},400);
+ const r=await env.DB.prepare("SELECT r.circuito,r.carro,r.volta_ms,r.fantasma,u.apelido FROM recordes r JOIN usuarios u ON u.id=r.usuario_id WHERE r.id=? AND r.selo='conferido' AND r.fantasma IS NOT NULL AND u.apelido IS NOT NULL").bind(id).first();
+ let ghost=null;try{ghost=r&&JSON.parse(r.fantasma);}catch{}
+ if(!ghost)return json({erro:'Esse fantasma não está mais no servidor.'},404);
+ return json({apelido:r.apelido,circuito:r.circuito,carro:r.carro,volta_ms:r.volta_ms,fantasma:ghost});
+}
 // The best checked lap on each circuit in a car, for the circuit list.
 async function bests(request,env,url){
  const q=view(url);if(!q)return json({erro:'Carro inválido.'},400);
@@ -371,7 +393,7 @@ async function result(request,env,body){
  return json({resultado:finished?{posicao:place,carros:race.carros}:{terminou:false}});
 }
 
-export const RECORDS_GETS={'/api/recordes':board,'/api/recordes/melhores':bests};
+export const RECORDS_GETS={'/api/recordes':board,'/api/recordes/melhores':bests,'/api/recordes/fantasmas':ghosts,'/api/recordes/fantasma':ghostOf};
 export const RECORDS_POSTS={'/api/recordes/bilhete':ticket,'/api/recordes/pedaco':chunk,'/api/recordes/importar':importOld,'/api/recordes/revisao':askReview,'/api/recordes/resultado':result};
 // For the admin's approval (admin.js): a reviewed lap written as the pilot's checked record when it beats it.
 export {UPSERT};

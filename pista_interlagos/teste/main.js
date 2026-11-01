@@ -48,6 +48,7 @@ import {ImmersiveState} from './immersive-state.js';
 import {stageOf,deadlineText,MORALE,MORALE_NAMES,GAME_OVER,BLAZER_GOAL,OPALA_GOAL,STORY_PROFILE_KEY,PENSION,standsFill} from './story-career.js';
 import {MobileControls} from './mobile-controls.js';
 import {GamepadControls} from './gamepad-controls.js';
+import {playerPad,buttonName,padStyle} from './pad-bindings.js';
 import {WheelControls} from './wheel-controls.js';
 import {WheelPanel} from './wheel-panel.js';
 import {playerKeys,installKeyBindings,applyKeyLabels,keyName} from './key-bindings.js';
@@ -528,11 +529,16 @@ const ghostRecorder=new GhostRecorder(),ghostCar=new GhostCar(),ghostPose={};sce
 let ghostLap=null,ghostKey='',ghostSavedAt=null,ghostOnTrack=false;
 const ghostOwner=()=>immersive&&data?{circuit:circuit.id,mode:immersive.active?'immersive':'normal',car:raceModel,pilot:immersive.pilotName||''}:null;
 // The saved lap for the pilot, circuit and mode on track now (read again when any of them changes).
-function currentGhost(){
+function ownGhost(){
  const key=ghostOwner(),id=key?JSON.stringify(key):'';
  if(id!==ghostKey){ghostKey=id;ghostLap=key?.pilot?loadGhost(pilotStorage(),key):null;}
  return ghostLap;
 }
+// Signed in, the ghost may be an online record's instead (chooseGhost): {circuit, car, id, pilot (null: the pilot's own
+// online lap), lap}, replayed on that circuit in that car whatever the mode; anywhere else, the pilot's own again.
+let ghostOnline=null;
+const onlineGhostHere=()=>ghostOnline?.circuit===circuit.id&&ghostOnline.car===raceModel?ghostOnline:null;
+function currentGhost(){return onlineGhostHere()?.lap??ownGhost();}
 // After each physics step: a lap that counts, driven whole by the pilot (not the recon lap's autopilot
 // nor the coast after the flag), becomes his ghost when it beats the one saved; the next lap races it.
 // command: the step's, whose brake the ghost's brake lights replay.
@@ -561,19 +567,63 @@ function ghostHud(){
  const on=preferences.values.ghost,lap=on?currentGhost():null;$('ghostInfo').hidden=!on;
  for(const id of ['ghostButton','touchGhost']){$(id).classList.toggle('active',on);$(id).setAttribute('aria-pressed',String(on));}
  if(!on)return;
- const t=car.clock-car.lapStart,gap=lap&&ghostRecorder.lapStart===car.lapStart&&t>.5?t-lap.timeAt(ghostRecorder.progress):null;
+ const t=car.clock-car.lapStart,gap=lap&&ghostRecorder.lapStart===car.lapStart&&t>.5?t-lap.timeAt(ghostRecorder.progress):null,who=onlineGhostHere()?.pilot;
+ // (Another pilot's: their nickname in its place, the line the ghost's colour already; the panel has no room for both.)
+ $('ghostWho').textContent=who?who.toLocaleUpperCase('pt-BR'):'FANTASMA';
  $('ghostTime').textContent=lap?fmt(lap.time):'sem volta';
  $('ghostGap').textContent=gap===null?'':`${gap<0?'−':'+'}${Math.abs(gap).toFixed(2).replace('.',',')}`;$('ghostGap').className=gap===null?'':gap<0?'ahead':'behind';
 }
 // G (the Fantasma buttons, the controller's ↑): the ghost on or off. With no lap saved yet for the
 // pilot here, it only says so. The saved laps are read again (another tab may have raced here).
+// Signed in, turning it on asks the online records first (chooseGhost); not in a multiplayer room.
 function toggleGhost(){
- if(!ready||!sessionStarted)return;
- ghostKey='';const lap=currentGhost(),owner=ghostOwner();let text;
- if(preferences.values.ghost){preferences.update({ghost:false});text=`Fantasma desligado · ${keyName('KeyG')} liga de novo`;}
- else if(!lap)text=`Ainda não há volta gravada para o fantasma de ${owner.pilot||'você'} em ${circuit.name} (${immersive.active?'Modo História':'Modo Corrida'}). Complete uma volta válida pilotando e ela fica gravada.`;
- else{preferences.update({ghost:true});text=`Fantasma ligado · sua melhor volta, ${fmt(lap.time)} · ${keyName('KeyG')} desliga`;}
- status(text);setTimeout(()=>{if($('status').textContent===text)status('');},4500);ghostHud();
+ if(!ready||!sessionStarted||ghostAsking)return;
+ ghostKey='';const lap=ownGhost();
+ if(preferences.values.ghost){preferences.update({ghost:false});ghostOnline=null;ghostSay(`Fantasma desligado · ${keyName('KeyG')} liga de novo`);}
+ else if(contaOnline?.account&&!roomWanted&&!arenaMode)chooseGhost(lap);
+ else ownGhostOn(lap);
+}
+function ghostSay(text){status(text);setTimeout(()=>{if($('status').textContent===text)status('');},4500);ghostHud();}
+function ownGhostOn(lap){
+ ghostOnline=null;
+ if(!lap)return ghostSay(`Ainda não há volta gravada para o fantasma de ${ghostOwner().pilot||'você'} em ${circuit.name} (${immersive.active?'Modo História':'Modo Corrida'}). Complete uma volta válida pilotando e ela fica gravada.`);
+ preferences.update({ghost:true});ghostSay(`Fantasma ligado · sua melhor volta, ${fmt(lap.time)} · ${keyName('KeyG')} desliga`);
+}
+// Signed in, turning the ghost on asks which (recordes-online.js): the circuit's checked records in this car (whichever
+// mode drove them) quicker than the pilot's best here, this browser's ghost or their own online one, whichever is
+// quicker. The record's own and the GHOSTS_AHEAD just ahead of the pilot, each pilot once, and the pilot's own at the
+// foot, where the choice starts. The race waits while the pilot picks (hold; the quick 3-2-1 back). None quicker: the
+// pilot's own as before (the online one when this browser has none); the server silent: this browser's.
+const GHOSTS_AHEAD=6,GHOST_LOOKING='Procurando fantasmas online…';
+let ghostAsking=false;
+async function chooseGhost(own){
+ const here={circuit:circuit.id,car:raceModel},slow=setTimeout(()=>status(GHOST_LOOKING),250);let list=null;
+ ghostAsking=true;try{list=await contaOnline.ghosts(here.circuit,here.car);}finally{ghostAsking=false;clearTimeout(slow);}
+ if($('status').textContent===GHOST_LOOKING)status('');
+ if(here.circuit!==circuit.id||here.car!==raceModel||!sessionStarted||preferences.values.ghost)return;
+ const online=list?.find(g=>g.mine)??null,me=own&&!(online?.time<own.time)?{own:true,time:own.time}:online;
+ const quicker=(list??[]).filter(g=>!g.mine&&!(g.time>=(me?.time??Infinity)));
+ if(!quicker.length){if(me&&!me.own)takeGhost(me,here).catch(error=>ghostSay(error.message));else ownGhostOn(own);return;}
+ const ahead=quicker.length>GHOSTS_AHEAD+1?[quicker[0],null,...quicker.slice(-GHOSTS_AHEAD)]:quicker;
+ const options=[...ahead.map(g=>g&&{name:g.name,time:g.time,gap:me?g.time-me.time:null,online:true,ghost:g}),...(me?[{name:'Você',time:me.time,gap:null,mine:true,online:!me.own,ghost:me}]:[])];
+ const waiting=!paused;if(waiting)hold(true);
+ await contaOnline.pickGhost({title:`${circuit.name} · ${raceModel==='fusca'?'Fusca':'Opala'}`,options,start:options.length-1,keys:ghostPickKeys(),pick:o=>takeGhost(o.ghost,here)});
+ if(waiting&&held)hold(false);
+}
+// The ghost picked: this browser's (own), or an online record's, downloaded (throws why not).
+async function takeGhost(g,here){
+ if(g.own)return ownGhostOn(ownGhost());
+ const lap=await contaOnline.ghost(g.id);
+ if(here.circuit!==circuit.id||here.car!==raceModel)return;
+ ghostOnline={...here,id:g.id,pilot:g.mine?null:lap.pilot||g.name,lap};preferences.update({ghost:true});
+ ghostSay(`Fantasma ligado · ${g.mine?'sua melhor volta online':lap.pilot||g.name}, ${fmt(lap.time)} · ${keyName('KeyG')} desliga`);
+}
+// The picker's keys as the pilot has them: the controller's when one is on (its ghost button goes up the list, the
+// handbrake's picks, Menu closes), else the keyboard's.
+function ghostPickKeys(){
+ const style=gamepad.connected?padStyle(gamepad.pad.id):null,button=id=>playerPad.buttons[id]?.[0];
+ if(style&&button('fantasma')!==null&&button('freioMao')!==null)return `${buttonName(button('fantasma'),style)} troca · ${buttonName(button('freioMao'),style)} escolhe · ${buttonName(9,style)} fecha`;
+ return `↑ ↓ ou ${keyName('KeyG')} troca · Enter escolhe · Esc fecha`;
 }
 // Linha ideal (O, the Linha buttons, the race settings): the way round the circuit drawn on the asphalt, coloured by
 // what the pedals should do there (driving-line.js lays it for the car being raced, driving-line-view.js draws it):
@@ -1664,9 +1714,9 @@ function lapBanner(dt){
    const valid=car.lastLapValid,delta=valid&&bestBefore!==null?car.lastLap-bestBefore:null;
    $('lapBannerTime').textContent=fmt(car.lastLap);
    $('lapBannerDelta').textContent=delta===null?'':`${delta<0?'−':'+'}${Math.abs(delta).toFixed(3).replace('.',',')}`;
-   // A lap that became the ghost says so (the first one tells where the ghost is).
+   // A lap that became the ghost says so (the first one tells where the ghost is; racing an online record's, it stays).
    const ghostSaved=valid&&ghostSavedAt===car.lapStart;banner.classList.toggle('ghost-saved',ghostSaved);
-   $('lapBannerNote').textContent=valid&&car.lastLapFell?'Não vale recorde · queda no abismo':valid?ghostSaved?preferences.values.ghost?'Novo fantasma':`Fantasma gravado · ${keyName('KeyG')} mostra`:'':car.lastInvalidReason==='pit'?'Não contou · velocidade nos boxes':'Não contou · trecho cortado';
+   $('lapBannerNote').textContent=valid&&car.lastLapFell?'Não vale recorde · queda no abismo':valid?ghostSaved?preferences.values.ghost?onlineGhostHere()?'Fantasma gravado':'Novo fantasma':`Fantasma gravado · ${keyName('KeyG')} mostra`:'':car.lastInvalidReason==='pit'?'Não contou · velocidade nos boxes':'Não contou · trecho cortado';
    banner.classList.toggle('faster',delta!==null&&delta<0);banner.classList.toggle('slower',delta!==null&&delta>=0);banner.classList.toggle('invalid',!valid);
    // Restart the entrance animation even when two crossings come close together.
    banner.hidden=true;void banner.offsetWidth;banner.hidden=false;lapShown=5;
@@ -2849,7 +2899,8 @@ async function loadCircuit(){
   rivalParts:()=>{const rival=immersive.visual.rivals[0],names=[],shown=new Set();let meshes=0;rival?.traverse(o=>{names.push(o.name);if(!o.isMesh)return;meshes++;let seen=true;for(let q=o;q&&q!==rival;q=q.parent)if(!q.visible&&q!==rival.userData.detail)seen=false;if(seen)for(const m of [o.material].flat())shown.add(m.name);});return {motor:names.includes('Motor_CONJUNTO'),tanque:names.includes('Tanque_combustivel_CONJUNTO'),meshes,materials:[...shown],numbers:names.filter(n=>n.startsWith('Numero_')).length};},
   driverInfo:()=>driver.info(),
   // The ghost (G): the lap it replays, where it is drawn and how see-through, and the lap being recorded.
-  ghostInfo:()=>{const lap=currentGhost();return {enabled:preferences.values.ghost,lap:lap?{time:lap.time,samples:lap.n,pilot:lap.pilot,brakes:lap.brakes.length,brakesInferred:lap.brakesInferred}:null,onTrack:ghostOnTrack,visible:ghostCar.root.visible,opacity:ghostCar.opacity,braking:ghostCar.braking,
+  ghostInfo:()=>{const lap=currentGhost(),online=onlineGhostHere();return {enabled:preferences.values.ghost,lap:lap?{time:lap.time,samples:lap.n,pilot:lap.pilot,brakes:lap.brakes.length,brakesInferred:lap.brakesInferred}:null,onTrack:ghostOnTrack,
+   online:online&&{id:online.id,pilot:online.pilot},who:$('ghostWho').textContent,visible:ghostCar.root.visible,opacity:ghostCar.opacity,braking:ghostCar.braking,
    position:ghostCar.body.position.toArray(),pose:{...ghostPose},plate:ghostCar.plateText,plateAt:ghostCar.plate.position.toArray(),triangles:ghostCar.triangles,savedAt:ghostSavedAt,gap:$('ghostGap').textContent,time:$('ghostTime').textContent,
    recorder:{lapStart:ghostRecorder.lapStart,clean:ghostRecorder.clean,samples:ghostRecorder.values.length/7,progress:ghostRecorder.progress,brakes:ghostRecorder.brakes.length,braking:ghostRecorder.braking}};},
   // The driving line (O): its mode, the line laid for the car (lap times of its own model), and the stretch ahead.

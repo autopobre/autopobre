@@ -3,9 +3,9 @@
 // (pause, slow motion, a clock running ahead, a lap too quick for the track, ghosts that are not the lap),
 // tampered and outdated tickets, the old records' one-way import and its deadline, the board, the
 // circuits' bests, the records in the player's data and gone with the account, a ticket without its account's
-// session, and a ticket sent again (no write it has not earned).
+// session, a ticket sent again (no write it has not earned), and the checked records' ghosts a pilot may race.
 import assert from 'node:assert/strict';
-import {encodeGhost} from '../../pista_interlagos/teste/ghost-lap.js';
+import {encodeGhost,decodeGhost} from '../../pista_interlagos/teste/ghost-lap.js';
 import {packSteps,packKeys} from '../../pista_interlagos/teste/comandos-volta.js';
 import {CIRCUITS} from '../../pista_interlagos/teste/circuits.js';
 import {readGhost,ghostProblem,IMPORT_UNTIL,CHUNK_EVERY} from '../src/recordes.js';
@@ -305,6 +305,29 @@ await check('a refused lap that would have been the pilot\'s best keeps its ghos
  const slow=await r.lap(125,{comandos:null});assert.ok(slow.recusada);assert.equal(slow.revisao,undefined);
  assert.equal(rows("SELECT COUNT(*) AS n FROM voltas v JOIN usuarios u ON u.id=v.usuario_id WHERE u.apelido='Rui Revisao' AND fantasma IS NOT NULL")[0].n,1);
  assert.deepEqual(rows("SELECT tipo FROM eventos e JOIN usuarios u ON u.id=e.usuario_id WHERE u.apelido='Rui Revisao' AND tipo LIKE 'revis%'").map(e=>e.tipo),['revisao_pedida']);
+});
+
+await check('a signed-in pilot lists the circuit\'s checked ghosts (each pilot once, their quickest) and downloads one',async()=>{
+ const b=await pilot('200000000000000000033','Fa Fantasma');await (await run(b)).lap(124);
+ assert.equal((await browser().go('/api/recordes/fantasmas?circuito=interlagos')).status,401,'for who races with an account');
+ assert.equal((await b.go('/api/recordes/fantasmas?circuito=nada')).status,400);assert.equal((await b.go('/api/recordes/fantasmas')).status,400);
+ const list=(await (await b.go('/api/recordes/fantasmas?circuito=interlagos')).json()).fantasmas;
+ assert.deepEqual(list.map(g=>g.volta_ms),[...list.map(g=>g.volta_ms)].sort((x,y)=>x-y),'quickest first');
+ assert.equal(new Set(list.map(g=>g.apelido)).size,list.length,'each pilot once');
+ assert.deepEqual(list.filter(g=>g.apelido==='Gina Grid').map(g=>g.volta_ms),[118000],'by their quickest, whichever mode');
+ assert.deepEqual(list.filter(g=>g.apelido==='Edu Vaquinha').map(g=>g.volta_ms),[121000],'checked laps only: the old 117 s has no ghost');
+ assert.deepEqual(list.filter(g=>g.meu).map(g=>[g.apelido,g.volta_ms]),[['Fa Fantasma',124000]],'the pilot\'s own marked');
+ assert.match(list[0].feito_em,/^\d{4}-\d\d-\d\d$/);
+ assert.ok(!(await (await b.go('/api/recordes/fantasmas?circuito=interlagos&carro=fusca')).json()).fantasmas.length,'the Fusca\'s are another list');
+ // A ghost: the game reads it as one of its own laps, with its time.
+ const gina=list.find(g=>g.apelido==='Gina Grid'),got=await (await b.go('/api/recordes/fantasma?id='+gina.id)).json();
+ assert.deepEqual([got.apelido,got.circuito,got.carro,got.volta_ms],['Gina Grid','interlagos','opala',118000]);
+ const lap=decodeGhost(got.fantasma);assert.ok(lap&&Math.abs(lap.time-118)<1e-9,'the game decodes it');
+ assert.equal((await browser().go('/api/recordes/fantasma?id='+gina.id)).status,401);
+ for(const bad of ['x','0','-1','1.5'])assert.equal((await b.go('/api/recordes/fantasma?id='+bad)).status,400,bad);
+ const old=rows("SELECT r.id FROM recordes r JOIN usuarios u ON u.id=r.usuario_id WHERE u.apelido='Edu Vaquinha' AND r.selo='nao_verificado'")[0].id;
+ assert.equal((await b.go('/api/recordes/fantasma?id='+old)).status,404,'an old record has none');
+ assert.equal((await b.go('/api/recordes/fantasma?id=999999')).status,404);
 });
 
 await check('the ghost reader matches the game\'s encoder',async()=>{

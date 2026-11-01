@@ -81,3 +81,25 @@
 .record-online-badge{font-weight:900;color:#197746}
 .record-online-badge.record-unchecked{color:#b06a00}
 #lapRecords tr[data-mine] td{font-weight:800;background:#fff3b7}
+
+/* Which ghost to race (recordes-online.js pickGhost, the G over the paused race): the records' quicker pilots, then the
+   pilot's own, as rows of the records dialog's look; the one under the keys outlined. */
+#fantasmaEscolha{width:min(420px,calc(100vw - 20px));max-height:calc(100dvh - 16px);border:1px solid #d6e0c5;border-radius:10px;padding:12px 16px 12px;background:#f1f3e9;color:#214b3b;box-shadow:0 15px 80px #0009;overflow:auto}
+#fantasmaEscolha::backdrop{background:#061b1799}
+#fantasmaEscolha .records-head h2{font-size:18px}
+#fantasmaLista{list-style:none;margin:10px 0 0;padding:0;display:flex;flex-direction:column;gap:4px}
+#fantasmaLista button{display:grid;grid-template-columns:minmax(0,1fr) auto 4.8em;align-items:baseline;gap:10px;width:100%;margin:0;padding:8px 12px;min-height:38px;border:1px solid #afbea5;border-radius:5px;background:#fff;color:#214b3b;font:inherit;text-align:left;cursor:pointer}
+#fantasmaLista b{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:14px;font-weight:800}
+#fantasmaLista span{font-size:15px;font-weight:800;font-variant-numeric:tabular-nums;color:#28558a}
+#fantasmaLista i{font-style:normal;font-size:12px;font-weight:700;font-variant-numeric:tabular-nums;color:#197746;text-align:right}
+#fantasmaLista button[data-meu]{background:#fff3b7}
+#fantasmaLista button:is(:hover,:focus-visible,:focus){outline:3px solid #197746;outline-offset:-1px;background:#e9f6df}
+#fantasmaLista button[data-meu]:is(:hover,:focus-visible,:focus){background:#fbe98f}
+#fantasmaLista button[aria-busy]{opacity:.6;cursor:progress}
+#fantasmaLista .fantasma-pulo{text-align:center;line-height:.8;color:#7c8f80}
+#fantasmaAviso{margin:8px 0 0;font-size:12px;font-weight:700;color:#227241}
+#fantasmaAviso:empty{display:none}
+#fantasmaAviso.erro{color:#a32020}
+#fantasmaTeclas{display:block;margin-top:8px;font-size:10px;color:#516859}
+#fantasmaTeclas:empty{display:none}
+@media(max-height:520px){#fantasmaEscolha{padding:6px 12px 8px}#fantasmaLista{margin-top:6px;gap:3px}#fantasmaLista button{min-height:30px;padding:4px 10px}#fantasmaTeclas{margin-top:4px}}

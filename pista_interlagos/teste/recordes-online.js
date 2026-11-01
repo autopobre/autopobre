@@ -11,12 +11,14 @@
 // - The pilot's history: the ticket says what race it is (its kind, the rivals' level, the cars, the laps), and the race's
 //   end goes once, after the chunk of its last crossing (result: the place at the flag, or towed in).
 // - The records dialog's Online tab reads the board (lap-records.js addOnline).
+// - The ghost (G): the circuit's checked records keep their ghosts, and the pilot may race one quicker than their own best
+//   (ghosts, ghost; main.js asks which in pickGhost's dialog).
 // - The old records of the pilot that signs in go up once per account and address (then this browser is marked),
 //   flagged ⚠️ unchecked, until IMPORT_UNTIL. A browser keeps records per address, and both addresses have the
 //   accounts (dev.autopobre.com.br and autopobre.com.br, one database): each sends its own, and the server keeps a
 //   mark per site.
 import {CIRCUITS} from './circuits.js';
-import {encodeGhost} from './ghost-lap.js';
+import {encodeGhost,decodeGhost} from './ghost-lap.js';
 import {LapInputs} from './comandos-volta.js';
 import {readRecords} from './lap-records.js';
 import {formatTime} from './race-results.js';
@@ -30,6 +32,7 @@ const IMPORT_UNTIL=Date.parse('2027-01-01T03:00:00Z');
 // The build (preparar_publicacao.py versions every module); 'local' in the preview.
 const VERSION=new URL(import.meta.url).searchParams.get('v')||'local';
 const RETRY=60000;            // ms before asking again for a ticket the server refused or did not answer
+const GHOSTS_FRESH=60000;     // ms a circuit's list of ghosts stands before it is asked again
 
 function storage(){try{return globalThis.localStorage;}catch{return null;}}
 async function call(base,path,body){
@@ -145,7 +148,7 @@ export class OnlineRecords {
  verdict(v,r,lap){
   const time=formatTime(lap.time);
   // (A trusted pilot's lap the checks would have refused goes in all the same: caso says why, for them to see.)
-  if(v.conferida&&v.recorde){r.best=v.tempo_ms;this.say(v.caso?`✓ Recorde online: ${time} · caso para estudar: ${v.caso}`:`✓ Recorde online conferido: ${time}`);}
+  if(v.conferida&&v.recorde){r.best=v.tempo_ms;this.ghostList=null;this.say(v.caso?`✓ Recorde online: ${time} · caso para estudar: ${v.caso}`:`✓ Recorde online conferido: ${time}`);}
   else if(!v.conferida&&lap.record){
    const [circuit,,car]=lap.key.split('|');
    if(Number.isSafeInteger(v.revisao))this.review={id:v.revisao,circuit,car,time:lap.time,reason:v.recusada,status:null};
@@ -170,6 +173,78 @@ export class OnlineRecords {
   return r.data.recordes.map(x=>({name:x.apelido,bestLap:x.volta_ms/1000,badge:x.selo,mine:!!x.meu}));
  }
  async bests(car='opala'){const r=await call(this.base,`/melhores?carro=${encodeURIComponent(car)}`);return r.ok?r.data.melhores:{};}
+ // The ghosts the pilot may race on a circuit in a car (main.js: G): the checked records', each pilot once by their
+ // quickest, quickest first, [{id, name, time (s), mine}]; the same list for GHOSTS_FRESH (a record of the pilot's own
+ // asks again). null: signed out, or the server did not answer.
+ async ghosts(circuit,car){
+  if(!this.account)return null;
+  const key=`${circuit}|${car}`,had=this.ghostList;
+  if(had?.key===key&&this.now()-had.at<GHOSTS_FRESH)return had.list;
+  const r=await call(this.base,`/fantasmas?circuito=${encodeURIComponent(circuit)}&carro=${encodeURIComponent(car)}`);
+  if(!r.ok||!Array.isArray(r.data.fantasmas))return null;
+  const list=r.data.fantasmas.filter(g=>Number.isSafeInteger(g?.id)&&typeof g.apelido==='string'&&Number.isSafeInteger(g.volta_ms)&&g.volta_ms>0)
+   .map(g=>({id:g.id,name:g.apelido,time:g.volta_ms/1000,mine:g.meu===true}));
+  this.ghostList={key,at:this.now(),list};return list;
+ }
+ // One of them, ready to replay (ghost-lap.js GhostLap, read as a lap from anywhere is, its pilot's nickname as its pilot),
+ // or an error saying why not.
+ async ghost(id){
+  const r=await call(this.base,`/fantasma?id=${encodeURIComponent(id)}`),lap=r.ok?decodeGhost(r.data.fantasma):null;
+  if(!lap)throw new Error(r.status===404?'Esse fantasma não está mais no servidor.':'Não deu para baixar o fantasma agora. Tente de novo daqui a pouco.');
+  return Object.assign(lap,{pilot:String(r.data.apelido??''),date:''});
+ }
+ // Which ghost to race, asked over the paused race (main.js: G). options: quickest first, each {name, time (s), gap (s
+ // against the pilot's best, or null), mine, online (it is downloaded: pick takes a moment)}, or null where some were
+ // left out between; start: the one picked at first. pick(option) loads it, throwing why it could not (the dialog says
+ // so and stays open). Resolves once the dialog closes, picked or not. Its keys reach nothing else, the controller's too
+ // (they come as keys): ↑ ↓ (W S) and G (the ghost's own key and button, up and round) move, Enter or Space picks,
+ // Escape or P (the controller's Menu) closes. keys: the line that says so, as the pilot has them.
+ pickGhost({title,options,start=0,keys='',pick}){
+  const d=this.ghostDialog(),list=d.querySelector('#fantasmaLista'),$=id=>d.querySelector('#'+id);
+  $('fantasmaTitulo').textContent=title;$('fantasmaTeclas').textContent=keys;this.ghostSay('');
+  list.replaceChildren();const rows=[];
+  for(const o of options){
+   const li=document.createElement('li');list.append(li);
+   if(!o){li.className='fantasma-pulo';li.setAttribute('aria-hidden','true');li.textContent='⋯';continue;}
+   const b=document.createElement('button'),name=document.createElement('b'),time=document.createElement('span'),gap=document.createElement('i');
+   b.type='button';b.toggleAttribute('data-meu',!!o.mine);name.textContent=o.name;time.textContent=formatTime(o.time);
+   gap.textContent=o.gap===null||o.gap===undefined?'':`${o.gap<0?'−':'+'}${Math.abs(o.gap).toFixed(2).replace('.',',')} s`;
+   b.append(name,time,gap);li.append(b);rows.push({b,o});
+  }
+  let busy=false;
+  const choose=async k=>{
+   if(!d.open||busy||!rows[k])return;busy=true;const {b,o}=rows[k];b.setAttribute('aria-busy','true');if(o.online)this.ghostSay(`Baixando o fantasma de ${o.name}…`);
+   try{await pick(o);if(d.open)d.close();}catch(error){this.ghostSay(error.message,true);}finally{busy=false;b.removeAttribute('aria-busy');}
+  };
+  rows.forEach(({b},k)=>{b.onclick=()=>choose(k);});
+  // (The game hears none of them; the browser's own, a reload or Tab, still work.)
+  const key=e=>{
+   const at=rows.findIndex(r=>r.b===document.activeElement),move=step=>rows[at<0?(step<0?rows.length-1:0):(at+step+rows.length)%rows.length]?.b.focus();
+   e.stopImmediatePropagation();
+   if(['ArrowUp','KeyW'].includes(e.code)||e.code==='KeyG'&&!e.repeat)move(-1);
+   else if(['ArrowDown','KeyS'].includes(e.code))move(1);
+   else if(['Enter','NumpadEnter','Space'].includes(e.code)){if(!e.repeat&&at>=0)choose(at);}
+   else if(['Escape','KeyP'].includes(e.code)){if(!busy)d.close();}
+   else return;
+   e.preventDefault();
+  };
+  return new Promise(resolve=>{
+   document.addEventListener('keydown',key,true);
+   d.addEventListener('close',()=>{document.removeEventListener('keydown',key,true);resolve();},{once:true});
+   d.showModal();rows[Math.min(Math.max(0,start),rows.length-1)]?.b.focus();
+  });
+ }
+ // The ghosts' dialog, made the first time it is asked for (the records dialog's look: conta.css).
+ ghostDialog(){
+  if(this.ghostPicker)return this.ghostPicker;
+  const d=this.ghostPicker=document.createElement('dialog');d.id='fantasmaEscolha';d.setAttribute('aria-labelledby','fantasmaTitulo');
+  d.innerHTML='<div class="records-head"><div><span>FANTASMA</span><h2 id="fantasmaTitulo"></h2></div><button type="button" id="fantasmaFechar" aria-label="Fechar">✕</button></div><ol id="fantasmaLista"></ol><p id="fantasmaAviso" role="status"></p><small id="fantasmaTeclas"></small>';
+  document.body.append(d);d.querySelector('#fantasmaFechar').onclick=()=>d.close();
+  // (Escape is the keys' own: the dialog's cancel would close it while a ghost is coming down.)
+  d.addEventListener('cancel',e=>e.preventDefault());
+  return d;
+ }
+ ghostSay(text,error=false){const p=this.ghostDialog().querySelector('#fantasmaAviso');p.textContent=text;p.classList.toggle('erro',error);}
  // The old records of the person signing in, once per account: this browser's, on this address. A browser may hold
  // several pilots (a family's computer): the one named as the account's nickname is the person when there is one (the
  // owner's rule), else the pilot the menu had last (names[1]). The browser is marked even when there were none, and
