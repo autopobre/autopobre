@@ -439,6 +439,16 @@ def main():
     roam, vao, miolo = passeio_mineirao(P, s, L, E, largura, via, ORIGEM)
     tem_d = ~((s >= vao[0]) & (s <= vao[1])) if vao[0] < vao[1] else ~((s >= vao[0]) | (s <= vao[1]))
     rails['-1'] = gf.trechos_de(tem_d, s, L)
+    # As pontas do muro no vao ficam onde ele acaba (o s gravado em roam), como no ramal: na estacao seguinte (256,004 e
+    # 270,004 contra 254 e 270) o jogo nao as achava no vao (physics.js roamGapEnd) e as abria num leque de 5 m, enquanto
+    # os cantos que seguram o carro na esplanada ficavam onde o muro reto acabaria: uma barreira invisivel logo depois da
+    # placa de 300 m (pilotos, 31/10/2026).
+    for g_ in roam['zones'][0]['gaps']:
+        for sec in rails['-1']:
+            if 0 <= sec[1] - g_['s0'] <= DS + .01:
+                sec[1] = g_['s0']
+            if 0 <= sec[0] - g_['s1'] <= DS + .01:
+                sec[0] = g_['s1']
     # --- O ramal da avenida (rodada 3): a volta se divide na ponta da peninsula, os dois caminhos valem.
     ramal = ramal_da_avenida(c, pasta, epsg, rel, P, s, L, z, largura, bank, folga)
     for a_, b_ in ramal['main_gaps']:

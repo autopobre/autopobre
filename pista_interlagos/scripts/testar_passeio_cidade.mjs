@@ -178,7 +178,12 @@ for(const z of w.zones){
 {const d=load('pampulha'),w=roamWorld(d),z=d.meta.roam.zones[0],g=z.gaps[0],L=d.meta.reconstructed_xy_m;
  const st=d.scenery.landmarks.find(m=>m.kind==='mineirao').stadium,[cx,cy]=st.centre,t=st.tunnel.heading,zone=w?.zones[0];
  assert(w&&d.meta.roam.zones.length===1&&z.gaps.length===1&&g.side===-1&&g.s1-g.s0>10,'pampulha: one zone, one gap in the right wall');
- assert(!guardrailSections(d,-1).some(([a,b])=>a<g.s1-2.5&&b>g.s0+2.5),'pampulha: no rail across the gap (its ends within a station)');
+ // The walls stop exactly at the gap, as in Floripa: ended at the next station (256.004 and 270.004 for 254 and 270) they
+ // were not the gap's ends to the game, flared 5 m out, and the corners that hold a car on the esplanade stood where a
+ // square end would have been, an invisible barrier just past the 300 m board (pilots, 31/10/2026).
+ const secs=guardrailSections(d,-1),A=d.samples,near=s=>A.reduce((b,p)=>Math.abs(p[0]-s)<Math.abs(b[0]-s)?p:b);
+ assert(secs.some(([,b])=>Math.abs(b-g.s0)<1e-6)&&secs.some(([a])=>Math.abs(a-g.s1)<1e-6)&&!secs.some(([a,b])=>a<g.s1-1e-6&&b>g.s0+1e-6),'pampulha: the walls stop at the gap');
+ for(const s of [g.s0-.5,g.s1+.5])assert(Math.abs(guardrailClearance(d,s,-1)-near(s)[15])<.3,`pampulha: the wall's end at ${s} stays square`);
  const at=(r,side=0)=>[cx+Math.cos(t)*r-Math.sin(t)*side,cy+Math.sin(t)*r+Math.cos(t)*side],[fa,fb]=st.facade_semi,[ia,ib]=st.floor_semi,mid=(fb+ib)/2;
  const open=(x,y)=>w.inside(zone,x,y);
  assert(open(cx,cy)&&open(...at(ib-5)),'pampulha: the pitch is open ground');
