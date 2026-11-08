@@ -78,6 +78,18 @@ desktop.ini
 /research_notes/
 # Progress previews of a work round stay local (the v03 and v04 ones were versioned before this rule).
 /geracoes_jogo/*/previas/
+/geracoes_piloto/*/previas/
+# Stevan's figure as the tools exported it (Tripo's FBX, AccuRIG's rig with its JSON): they carry this PC's folders
+# (export directory, texture paths) and stay on this PC; the game's figure is built from them by rigar_pessoa_glb.py.
+/geracoes_piloto/v01_omp_oli/stevan_fbx/
+/geracoes_piloto/v01_omp_oli/stevan_fbx_dedos/
+# The Tripo original itself (5.7 MB, full resolution) stays on this PC too (user, 11-08).
+/geracoes_piloto/v01_omp_oli/Stevan.glb
+# Opening emblem drafts kept on this PC (user, 11-08); the game's logo is assets/abertura/logo_auto_pobre_racing_v2.webp.
+/geracoes_jogo/v01_abertura/Auto-Pobre Racing Emblem.jpg
+/geracoes_jogo/v01_abertura/logo_auto_pobre_racing_v2.webp
+# The palpites' prize pictures and a real brand's logo, left out of the game (10-28: no prizes, joke ads only).
+/geracoes_jogo/v01_palpites/
 # Local model workshop. Runtime copies stay in teste/assets/.
 # Unversioned originals remain on disk; keep a separate backup of the workshop.
 # Only the editable V4, V5 and V6 car scenes (V6 with its renders) and the scripts that build, check and export them are versioned.
@@ -112,6 +124,7 @@ desktop.ini
 !/modelo_3d/scripts/veiculos_comum.py
 !/modelo_3d/scripts/adesivos_comum.py
 !/modelo_3d/scripts/renderizar_veiculo.py
+!/modelo_3d/scripts/rigar_pessoa_glb.py
 # The Fusca V2 (modelo_3d/fusca_v2), modelled from the Type 1's measurements: README, build and check scripts,
 # measurement tables and JPEG renders are versioned; its two .blend files (rebuilt by criar_fusca_v2.py) and the
 # previews stay on this machine. (The V3 it replaced adapted a BlenderKit model and left the repo on 2026-10-03.)
@@ -154,3 +167,5 @@ volante_controles.png
 # The agents' local instructions (they name this PC's folders): PC only.
 /AGENTS.md
 /CLAUDE.md
+# The review routine and its scans (REVISAO.md, varrer_*.py): their patterns and commands name this PC.
+/revisao/
