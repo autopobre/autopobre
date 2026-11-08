@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import {mergeGeometries} from 'three/addons/utils/BufferGeometryUtils.js';
 import {crewBack,lollipop} from './pit-textures.js';
+import {personModel,loadPersonModel,onPersonModel,modelFor,fingerNames} from './person-model.js';
 
 // People of the Interlagos pits: articulated figures (hips, torso, head, two-part
 // arms and legs) built from vertex-coloured primitives, a pose library, the Box 99
@@ -25,8 +26,10 @@ const CREW={top:0xc81d25,bottom:0xc81d25,trim:0xf4f1ea,hands:0x1b1d20,shoes:0x1b
 export const OUTFITS={
  crew:CREW,
  // Out of the car the driver swaps the helmet for a cap, to eat and drink.
- // Stevan (carro/piloto_rosto_1.jpg): long wavy dark hair, moustache and a short beard.
- driver:{...CREW,top:0xd82125,bottom:0xd82125,hat:'cap',hatColor:0x1b1d20,skin:0xc98f68,hair:0x3b2a1a,hairStyle:'long',mustache:true,beard:true},
+ // Stevan (carro/piloto_rosto_1.jpg): long wavy dark hair, moustache and a short beard. model: once it has come in, he
+ // wears the figure modelled from his pictures (person-model.js 'stevan': red OMP overalls, Oli on the chest, bare
+ // hands, no cap); the built body below stands in until then.
+ driver:{...CREW,top:0xd82125,bottom:0xd82125,hat:'cap',hatColor:0x1b1d20,skin:0xc98f68,hair:0x3b2a1a,hairStyle:'long',mustache:true,beard:true,model:'stevan'},
  tia:{skin:0xd8a27e,hair:0xbab4ab,hairStyle:'bun',top:0xe690a8,sleeves:'short',skirt:0x3f5f8f,bottom:0x3f5f8f,apron:0xf7f1e3,legs:0xd09a76,shoes:0x6b3f25,glasses:true,belly:.8},
  engineer:{top:0xc81d25,sleeves:'short',bottom:0x2b2f33,trim:0xf4f1ea,hat:'headset'},
  // Modo História (story-career.js outfitOf): Stevan before he has overalls (jeans and a T-shirt), and in the
@@ -129,13 +132,16 @@ const clonePose=p=>({...p,twist:p.twist??0,tilt:p.tilt??0,sway:p.sway??0,lid:p.l
 function copyPose(to,from){for(const key of SCALARS)to[key]=from[key]??0;for(const key of PAIRS)for(const i of [0,1])to[key][i]=from[key]?.[i]??0;}
 function applyPose(rig,p){
  // (stature: a Crowd's standing people are a little taller or shorter, the whole body scaled from the hips.)
- const tall=rig.stature??1;rig.hips.position.y=(.93+p.y)*tall;rig.torso.rotation.z=-p.lean;rig.head.rotation.z=-p.head;rig.head.rotation.y=p.turn;
+ const tall=rig.stature??1;rig.hips.position.y=((rig.hipHeight??.93)+p.y)*tall;rig.torso.rotation.z=-p.lean;rig.head.rotation.z=-p.head;rig.head.rotation.y=p.turn;
  // Weight on one leg: the hips slide over it, the legs lean in to keep the feet put
  // and the chest leans back over the middle.
  const sway=p.sway??0,splay=Math.asin(Math.max(-.3,Math.min(.3,sway/.86)));
  rig.hips.position.z=sway*tall;rig.torso.rotation.x=-splay*.8;rig.torso.rotation.y=p.twist??0;rig.head.rotation.x=p.tilt??0;
- // Open eyelids fold away into the brow line; closing, they come down from it.
- if(rig.lids){const lid=Math.max(0,Math.min(1,p.lid??0));if(lid<.02)rig.lids.scale.setScalar(.001);else rig.lids.scale.set(1,Math.max(.08,lid),1);}
+ // Open eyelids fold away into the brow line; closing, they come down from it. A modelled face shuts its painted eyes
+ // (person-model.js Piscar) and, posed, blinks no more by itself for a while (updatePeople).
+ const lid=Math.max(0,Math.min(1,p.lid??0));
+ if(rig.lids){if(lid<.02)rig.lids.scale.setScalar(.001);else rig.lids.scale.set(1,Math.max(.08,lid),1);}
+ if(rig.face){if(rig.face.blink!==undefined)rig.face.mesh.morphTargetInfluences[rig.face.blink]=lid;rig.face.posed=faceClock;}
  for(const [i,side] of [[0,-1],[1,1]]){const l=rig.limbs[side];l.leg.rotation.z=p.thigh[i];l.leg.rotation.x=splay;l.shin.rotation.z=-p.knee[i];l.arm.rotation.z=p.arm[i];l.arm.rotation.x=-side*p.spread[i];l.fore.rotation.z=p.elbow[i];l.fore.rotation.y=side*(p.roll?.[i]??0);}
 }
 // Holds a figure in a pose (people standing still: supporters, the podium).
@@ -280,11 +286,64 @@ function skinnedGeometry(bones,parts){
 // shows only on overalls that carry it (back).
 const backDecalX=o=>-.114-.03*o.belly+(o.figure==='f'?.006:0);
 export function dressPerson(root,outfit){
- const body=root.children.find(c=>c.isSkinnedMesh);if(!body)return false;const o={...BASE,...outfit},{bones,parts,head}=skeletonFor(o);
+ const body=root.children.find(c=>c.isSkinnedMesh);if(!body)return false;const o={...BASE,...outfit};root.userData.outfit=outfit;
+ const decal=root.userData.rig.torso.getObjectByName('Macacao_costas_99');
+ // A modelled figure (person-model.js) once it is in; until then the built body, put on again when it arrives.
+ if(o.model){const model=personModel(o.model);if(model){wearModel(root,body,model);if(decal)decal.visible=false;return true;}waitForModel(root,o.model);}
+ if(root.userData.model)takeOffModel(root,body);
+ const {bones,parts,head}=skeletonFor(o);
  body.geometry.dispose();body.geometry=skinnedGeometry(bones,parts);root.userData.head.geometry.dispose();root.userData.head.geometry=head;
- const decal=root.userData.rig.torso.getObjectByName('Macacao_costas_99');if(decal){decal.visible=!!o.back;decal.position.x=backDecalX(o);}
- root.userData.outfit=outfit;return true;
+ if(decal){decal.visible=!!o.back;decal.position.x=backDecalX(o);}
+ return true;
 }
+// The modelled figure on a person: its body skinned to the person's own bones (bound at the model's joints, the bones
+// moved there) and, if it has them, to finger bones made on its hands (fingerBones: person-model.js poseFingers); its
+// head on the head bone; its material. takeOffModel puts the built body's back (dressPerson then builds the new clothes).
+function wearModel(root,body,model){
+ const u=root.userData,rig=u.rig,face=u.head;
+ if(u.model===model.name)return;if(u.model)takeOffModel(root,body);
+ u.built??={skeleton:body.skeleton,bindMatrix:body.bindMatrix.clone(),material:body.material,headMaterial:face.material,rest:body.skeleton.bones.map(b=>b.position.clone())};
+ const bones=[...u.built.skeleton.bones];u.fingerBones=null;
+ if(model.fingers){u.fingerBones={};for(const side of [-1,1]){const list=u.fingerBones[side]=[];let up=null;
+  for(const name of fingerNames(side)){const bone=new THREE.Bone();bone.name=name;(name.endsWith('1_'+side)?rig.limbs[side].hand:up).add(bone);list.push(up=bone);bones.push(bone);}}}
+ const made=modelFor(model,bones.map(b=>b.name));
+ if(!body.geometry.userData.shared)body.geometry.dispose();if(!face.geometry.userData.shared)face.geometry.dispose();
+ body.geometry=made.body;body.material=model.material;face.geometry=made.head;face.material=model.material;face.updateMorphTargets();
+ // Its face's shapes: the eyes shut by the poses' lids or, left alone, by its own blinking (updatePeople).
+ rig.face=face.morphTargetDictionary?{mesh:face,blink:face.morphTargetDictionary.Piscar,posed:-1,t:-1,next:1+Math.random()*3}:null;if(rig.face)FACES.add(root);
+ bones.forEach((b,i)=>{if(made.rest[i])b.position.copy(made.rest[i]);});rig.hipHeight=model.hip;
+ body.bind(new THREE.Skeleton(bones,made.inverses.map(m=>m.clone())),new THREE.Matrix4());body.boundingSphere=body.boundingBox=null;
+ u.model=model.name;applyPose(rig,u.pose??POSES.stand);
+}
+function takeOffModel(root,body){
+ const u=root.userData,b=u.built;if(!b)return;
+ body.skeleton.dispose();b.skeleton.bones.forEach((bone,i)=>bone.position.copy(b.rest[i]));delete u.rig.hipHeight;
+ for(const [side,list] of Object.entries(u.fingerBones??{}))for(const bone of list)if(bone.parent===u.rig.limbs[side].hand)bone.removeFromParent();u.fingerBones=null;
+ body.bind(b.skeleton,b.bindMatrix);body.material=b.material;u.head.material=b.headMaterial;body.boundingSphere=body.boundingBox=null;
+ // (dressPerson replaces both geometries right after: the shared ones are left alone.)
+ body.geometry=new THREE.BufferGeometry();u.head.geometry=new THREE.BufferGeometry();
+ u.head.morphTargetInfluences=undefined;u.head.morphTargetDictionary=undefined;u.rig.face=null;FACES.delete(root);
+ u.model=null;applyPose(u.rig,u.pose??POSES.stand);
+}
+// Modelled faces that blink by themselves when no pose closes their eyes (on foot, the walk poses the limbs only): a
+// blink every 1.8-6.3 s, .17 s long (the lids down faster than up), now and then a double one, as IdleMind's.
+const FACES=new Set();let faceClock=0;
+function blinkFaces(dt){
+ faceClock+=dt;
+ for(const root of FACES){
+  // (A person of a circuit that was unloaded is forgotten; one not yet in a scene waits.)
+  let top=root;while(top.parent)top=top.parent;const f=root.userData.rig?.face;
+  if(!f||!top.isScene){if(!f||f.attached)FACES.delete(root);continue;}f.attached=true;
+  if(faceClock-f.posed<.3||f.blink===undefined||!shown(root))continue;
+  let lid=0;if(f.t>=0){f.t+=dt;lid=f.t<.07?f.t/.07:Math.max(0,1-(f.t-.07)/.1);if(f.t>=.17){f.t=-1;f.next=Math.random()<.15?.12:1.8+Math.random()*4.5;}}
+  else if((f.next-=dt)<=0)f.t=0;
+  f.mesh.morphTargetInfluences[f.blink]=lid;
+ }
+}
+// People made in the built body while their model was still coming wear it when it arrives.
+const DRESSING=new Set();
+function waitForModel(root,name){DRESSING.add(root);loadPersonModel(name).then(model=>{if(!model)DRESSING.delete(root);});}
+onPersonModel(()=>{for(const root of [...DRESSING]){DRESSING.delete(root);const o=root.userData.outfit;if(o?.model)dressPerson(root,o);}});
 function skeletonFor(o){
  const bones=[],bone=(name,parent,x,y,z)=>{const b=new THREE.Bone();b.name=name;b.position.set(x,y,z);parent?.add(b);bones.push(b);return b;};
  const hips=bone('Quadril',null,0,.93,0),torso=bone('Tronco',hips,0,0,0),head=bone('Cabeca',torso,0,.6,0),lids=bone('Palpebras',head,0,.142,0),limbs={},parts=[[hipsGeometry(o),hips],[torsoGeometry(o),torso],[lidsGeometry(o),lids]],upper=upperGeometry(o),fore=foreGeometry(o),palm=handGeometry(o);
@@ -321,7 +380,10 @@ export function createPeople(){
   const face=new THREE.Mesh(head,material);face.name='Cabeca';face.castShadow=shadows;rig.head.add(face);
   // The 99 on the back sits below the white band round the chest (.34-.40 m).
   if(o.back){backMaterial??=new THREE.MeshStandardMaterial({name:'Macacao_costas_99',map:crewBack(),transparent:true,roughness:.7,polygonOffset:true,polygonOffsetFactor:-1});const decal=new THREE.Mesh(new THREE.PlaneGeometry(.22,.22),backMaterial);decal.name='Macacao_costas_99';decal.position.set(backDecalX(o),.215,0);decal.rotation.y=-Math.PI/2;rig.torso.add(decal);}
-  root.userData={head:face,rig,pose:clonePose(POSES.stand)};applyPose(rig,root.userData.pose);return root;
+  // fabric: the people's vertex-coloured material, for props that take a person's colours (selfie.js) whatever they wear.
+  root.userData={head:face,rig,pose:clonePose(POSES.stand),outfit,fabric:material};applyPose(rig,root.userData.pose);
+  if(o.model){if(personModel(o.model))dressPerson(root,outfit);else waitForModel(root,o.model);}
+  return root;
  }
  // Props carried by the crew, in the same vertex-coloured material.
  function prop(parts,parent,name){const m=new THREE.Mesh(merge(parts),material);m.name=name;m.castShadow=true;parent.add(m);return m;}
@@ -577,6 +639,7 @@ export function takePeopleEvents(){return EVENTS.splice(0);}
 let peopleReach=800;export const setPeopleReach=metres=>{peopleReach=metres;};
 const LENS_REF=Math.tan(29*Math.PI/180);
 export function updatePeople(dt,camera,cars=[]){
+ blinkFaces(dt);
  CARS.length=0;for(const o of cars)if(o&&shown(o)){const v=POOL[CARS.length]??(POOL[CARS.length]=new THREE.Vector3());CARS.push(v.setFromMatrixPosition(o.matrixWorld));}
  EYE.setFromMatrixPosition(camera.matrixWorld);
  const zoom=camera.isPerspectiveCamera?Math.min(1,Math.tan(camera.fov*Math.PI/360)/(camera.zoom||1)/LENS_REF):1;

@@ -87,7 +87,7 @@ export function footLimbs(hero,s,dt,distance,arms=null){
   const [raise,bend,twist]=arms?.(side,{swing,run,air,k,rig})??[-swing*side*(run?.85:1)+.5*air+.3*k,run?1.35:.18,0];
   arm.rotation.z+=(raise-arm.rotation.z)*blend;if(rig){fore.rotation.z+=(bend-fore.rotation.z)*blend;fore.rotation.y+=(twist-fore.rotation.y)*blend;arm.rotation.x+=(-side*.1-arm.rotation.x)*blend;}
  }
- if(rig){rig.torso.rotation.z+=((run?-.25:0)-.35*k-rig.torso.rotation.z)*(1-Math.exp(-dt*8));rig.hips.position.y=.93-.42*k;}
+ if(rig){rig.torso.rotation.z+=((run?-.25:0)-.35*k-rig.torso.rotation.z)*(1-Math.exp(-dt*8));rig.hips.position.y=(rig.hipHeight??.93)-.42*k;}
 }
 
 // Where the third-person camera wants to be: behind the pilot's head (hero is his

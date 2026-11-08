@@ -45,6 +45,7 @@ testar_ramal
 testar_a_pe
 testar_selfie
 testar_visual
+testar_pessoa_modelo
 testar_futebol
 testar_ajustes_som
 testar_migracao

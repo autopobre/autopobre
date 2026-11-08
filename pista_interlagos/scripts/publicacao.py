@@ -8,7 +8,7 @@ ROOT = Path(__file__).resolve().parents[2]
 GAME = 'pista_interlagos/teste/'
 MODULES = (
     'pilot-profile.js', 'ai-records.js', 'ai-record-references.js',
-    'car-condition.js', 'fuel.js', 'pit-lane.js', 'interlagos-pit.js', 'pit-building.js', 'pit-box99.js', 'pit-crew.js', 'pit-textures.js', 'on-foot.js', 'free-walk.js', 'selfie.js', 'selfie.css', 'pitstop.js', 'pitstop.css',
+    'car-condition.js', 'fuel.js', 'pit-lane.js', 'interlagos-pit.js', 'pit-building.js', 'pit-box99.js', 'pit-crew.js', 'person-model.js', 'pit-textures.js', 'on-foot.js', 'free-walk.js', 'selfie.js', 'selfie.css', 'pitstop.js', 'pitstop.css',
     'circuits.js', 'curvelo-data.js', 'curvelo-scene.js', 'open-circuit.js', 'track-clearance.js', 'track-verge.js', 'interlagos-stands.js',
     'cliff-edge.js', 'cliff-fall.js', 'cliff-scenery.js', 'far-terrain.js', 'explosion.js',
     'drift-arena.js', 'drift-arena-world.js', 'drift-score.js', 'drift-physics.js', 'drift-arena-ai.js', 'drift-arena-props.js', 'drift-arena-mode.js', 'drift-arena-scene.js', 'drift-arena-stadium.js', 'arena.css',
@@ -74,7 +74,7 @@ ASSETS = (
     # The menus' type (menus.css): Roboto Condensed, Inter and Barlow Condensed, each under the SIL Open Font License.
     'fontes/roboto-condensed-400-700.woff2', 'fontes/inter-700-800.woff2', 'fontes/barlow-condensed-600i.woff2', 'fontes/barlow-condensed-800i.woff2',
     'fontes/OFL_roboto_condensed.txt', 'fontes/OFL_inter.txt', 'fontes/OFL_barlow.txt',
-    'piloto/capacete_publico.jpg', 'piloto/referencia_frente.jpg',
+    'piloto/capacete_publico.jpg', 'piloto/referencia_frente.jpg', 'piloto/stevan_v1.glb',
     # A história de Interlagos (historia-midia.js): pictures from Wikimedia Commons, credits in historia/creditos.txt.
     'historia/historia_aerea_1.jpg', 'historia/historia_aerea_2.jpg', 'historia/historia_brabham1977_1.jpg', 'historia/historia_emerson_1.jpg',
     'historia/historia_erundina_1.jpg', 'historia/historia_hamilton_1.jpg', 'historia/historia_hellenice_1.jpg', 'historia/historia_hellenice_2.jpg',

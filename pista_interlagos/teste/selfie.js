@@ -14,6 +14,7 @@
 import * as THREE from 'three';
 import {mergeGeometries} from 'three/addons/utils/BufferGeometryUtils.js';
 import {applyPose,clonePose,POSES} from './pit-crew.js';
+import {poseFingers,faceShape} from './person-model.js';
 import {keyName,keyText} from './key-bindings.js';
 
 // The photo: its shape and its height's lens. 9:16 upright and 16:9 lying, a story's and a video's (user, 2026-10-18: "seria
@@ -36,8 +37,12 @@ const HIP={raise:-.43,elbow:1.59,spread:.69,roll:1.12};
 // photo has no room beside his face it comes in over his cheek; V_NEAR m toward the lens, V_DROP m under his eyes;
 // the forearm points up, a little toward the face (his left hand: the right one mirrors z).
 const V_CLEAR=Object.freeze({horizontal:.16,vertical:.13}),V_PALM=.05,V_NEAR=.03,V_DROP=.08,V_FOREARM=new THREE.Vector3(.25,1,.18).normalize();
-// The phone's grip never goes past ARM_REACH from its shoulder (the arm .57 m, a little bent); a natural reach to start from.
-const ARM_REACH=.55,GRIP_REST=[1.9,.3,.35,.2],IDENTITY=new THREE.Quaternion();
+// The phone's grip never goes past ARM_REACH from its shoulder (the built body's arm .57 m, a little bent); a natural
+// reach to start from. A shorter arm (a modelled figure's: Stevan's is .49 m, person-model.js) reaches the rest with its
+// shoulder brought forward, up to SHOULDER_OUT m, as one does holding a phone out (held back, his hand stopped short of
+// the phone, in front of its lens; framed nearer, the V covered his face).
+const ARM_REACH=.55,SHOULDER_OUT=.09,GRIP_REST=[1.9,.3,.35,.2],IDENTITY=new THREE.Quaternion();
+const armReach=limb=>(limb.fore.position.length()+limb.hand.position.length())*.965;
 // Where his face goes across the photo (-1 its left edge, +1 its right) for each place: left, middle, right.
 const FACE_AT=Object.freeze({vertical:[-.3,-.14,.3],horizontal:[-.4,-.05,.4]});
 const LIMITS=[[-.6,3.1],[-.5,1.7],[0,2.6],[-1.6,1.6]],PLACE_KEYS=Object.freeze({Digit1:-1,Digit2:0,Digit3:1});
@@ -113,12 +118,13 @@ export class Selfie {
  constructor({hero,emit=()=>{},label=()=>'',pilot=()=>'',freeMouse=()=>{},lockMouse=()=>{},hud=typeof document!=='undefined'}){
   Object.assign(this,{hero,emit,label,pilot,freeMouse,lockMouse});this.rig=hero.userData.rig;
   this.phase='off';this.t=0;this.orientation='vertical';this.elevation=SELFIE.start;this.zoomLevel=SELFIE.zoom;this.v=0;this.pending=false;this.photo=null;this.blob=null;this.note='';this.photos=0;
-  const material=hero.userData.head.material;
+  // (fabric: the people's vertex-coloured material, also when he wears a modelled figure: person-model.js.)
+  const material=hero.userData.fabric??hero.userData.head.material;
   this.phone=new THREE.Mesh(phoneGeometry(),material);this.phone.name='Celular_selfie';this.phone.castShadow=true;this.phone.visible=false;hero.add(this.phone);
   this.grin=new THREE.Mesh(grinGeometry(),material);this.grin.name='Sorriso_selfie';this.grin.visible=false;this.rig.head.add(this.grin);
   this.fingers={};this.handColor=null;this.place=0;this.hand=1;this.handSide=1;this.u=FACE_AT.vertical[1];this.vArm=null;this.arms={};this.restArms();
   this.pose=clonePose(POSES.stand);this.blink=-1;this.blinkIn=2;this.lens=new THREE.Vector3();this.look=new THREE.Vector3();this.view=new THREE.Vector3(1,0,0);this.rect={x:0,y:0,w:1,h:1};
-  this.mouthBase=null;this.mouthState='neutral';
+  this.mouthBase=null;this.mouthState='neutral';this.smileK=0;
   if(hud)this.buildHud();
  }
  // Phone out: raising it, framing, the pose for the shot, the photo on screen, putting it away.
@@ -131,8 +137,9 @@ export class Selfie {
  open({facing=this.hero.rotation.y,outfit=null}={}){
   if(this.phase!=='off')return false;
   // The V's fingers on either hand (the palm on the inner side of each), in his gloves or his skin.
-  const color=outfit?.hands??outfit?.skin??0xc98f68;
-  if(color!==this.handColor){this.handColor=color;for(const side of [-1,1]){const old=this.fingers[side];old?.removeFromParent();old?.geometry.dispose();const m=this.fingers[side]=new THREE.Mesh(vGeometry(color,-side),this.hero.userData.head.material);m.name='Dedos_V';m.visible=false;this.rig.limbs[side].hand.add(m);}}
+  // (A modelled figure with fingers of its own makes the V with them: person-model.js poseFingers, no props.)
+  const color=this.hero.userData.fingerBones?null:outfit?.hands??outfit?.skin??0xc98f68;
+  if(color!==this.handColor){this.handColor=color;for(const side of [-1,1]){const old=this.fingers[side];old?.removeFromParent();old?.geometry.dispose();delete this.fingers[side];if(color===null)continue;const m=this.fingers[side]=new THREE.Mesh(vGeometry(color,-side),this.hero.userData.fabric??this.hero.userData.head.material);m.name='Dedos_V';m.visible=false;this.rig.limbs[side].hand.add(m);}}
   this.phase='raise';this.t=0;this.from=this.hero.rotation.y;this.facing=facing;this.v=0;this.pending=false;this.shot=false;this.vArm=null;this.elevation=SELFIE.start;
   this.place=0;this.hand=1;this.handSide=1;this.u=this.faceAt();this.reach=null;this.restArms();
   this.pose=clonePose(POSES.stand);this.phone.visible=true;this.emit('click');return true;
@@ -146,10 +153,12 @@ export class Selfie {
   this.phase='lower';this.t=0;this.emit('click');
  }
  finish(){
+  this.smileK=0;faceShape(this.hero,'Sorriso',0);
+  if(this.shoulders){for(const side of [-1,1])this.rig.limbs[side].arm.position.copy(this.shoulders[side]);this.shoulders=null;}
   this.phase='off';this.phone.visible=false;this.rig.limbs[1].hand.quaternion.identity();this.rig.limbs[-1].hand.quaternion.identity();applyPose(this.rig,clonePose(POSES.stand));
   this.setMouth('neutral');this.grin.visible=false;this.hideFingers();this.showHud(false);
  }
- hideFingers(){for(const m of Object.values(this.fingers))m.visible=false;}
+ hideFingers(){for(const m of Object.values(this.fingers))m.visible=false;for(const side of [-1,1])poseFingers(this.hero,side,'v',0);this.ownV=false;}
  // Space, a click or the shutter: the pose, then the click.
  shoot(){if(this.phase!=='frame')return false;this.phase='pose';this.t=0;this.v=0;this.copyOnShot();return true;}
  again(){if(this.phase!=='review')return false;this.showReview(false);this.phase='frame';this.lockMouse();return true;}
@@ -180,8 +189,9 @@ export class Selfie {
  setMouth(state){
   if(state===this.mouthState)return;const g=this.hero.userData.head.geometry;
   if(this.mouthBase?.geometry!==g){
+   // (A modelled figure's face is painted, no lip block to bend: index stays empty.)
    const c=g.attributes.color,p=g.attributes.position,lip=new THREE.Color(0x8a4637),index=[];
-   for(let i=0;i<c.count;i++)if(Math.abs(c.getX(i)-lip.r)<1e-4&&Math.abs(c.getY(i)-lip.g)<1e-4&&Math.abs(c.getZ(i)-lip.b)<1e-4)index.push(i);
+   for(let i=0;i<(c?.count??0);i++)if(Math.abs(c.getX(i)-lip.r)<1e-4&&Math.abs(c.getY(i)-lip.g)<1e-4&&Math.abs(c.getZ(i)-lip.b)<1e-4)index.push(i);
    this.mouthBase={geometry:g,index,xyz:index.map(i=>[p.getX(i),p.getY(i),p.getZ(i)])};if(this.mouthState!=='neutral')this.mouthState='neutral';
   }
   const {index,xyz}=this.mouthBase,p=g.attributes.position;
@@ -216,7 +226,8 @@ export class Selfie {
   this.handSide+=clamp((this.place>0?-1:1)-this.handSide,-dt*4,dt*4);const hand=this.handSide>=0?1:-1;if(hand!==this.hand){this.hand=hand;this.vArm=null;}
   // The blink while framing; smiling, the eyes narrow a little.
   let lid=0;if(this.blink>=0){this.blink+=dt;const b=this.blink;lid=b<.07?b/.07:Math.max(0,1-(b-.07)/.1);if(b>=.17){this.blink=-1;this.blinkIn=2+Math.random()*3.5;}}else if((this.blinkIn-=dt)<=0&&this.phase==='frame')this.blink=0;
-  Object.assign(p,{y:-.01*w,lean:.05*w,twist:(.12*w+.04*v)*this.handSide,sway:.02*w,tilt:-hand*(.04+.12*v)*w,lid:Math.max(lid,.22*v)});
+  // (Smiling, the eyes narrow a little; a modelled face's smile narrows them itself: shut further, they smeared.)
+  Object.assign(p,{y:-.01*w,lean:.05*w,twist:(.12*w+.04*v)*this.handSide,sway:.02*w,tilt:-hand*(.04+.12*v)*w,lid:Math.max(lid,hero.userData.model?0:.22*v)});
   for(const i of [0,1]){p.thigh[i]=lerp(stand.thigh[i],[0,.05][i],w);p.knee[i]=lerp(stand.knee[i],[0,.08][i],w);}
   applyPose(rig,p);hero.updateMatrixWorld(true);
   // Hero frame → torso frame, world → hero frame.
@@ -225,6 +236,8 @@ export class Selfie {
   // photo) moved aside so his face sits where the place puts it, upright or lying with its top away from the hand. Never
   // past the arm's reach: high up it comes in closer to his face instead of leaving his hand (user, 2026-10-18: "quando
   // sobe demais fica meio bugado pulando uns movimentos estranhos").
+  // (Both shoulders where they belong before the phone's is brought forward again below.)
+  this.shoulders??={[-1]:rig.limbs[-1].arm.position.clone(),[1]:rig.limbs[1].arm.position.clone()};for(const side of [-1,1])rig.limbs[side].arm.position.copy(this.shoulders[side]);
   const P=rig.limbs[hand],shoulder=P.arm.getWorldPosition(new THREE.Vector3()).applyMatrix4(toHero),vertical=this.orientation==='vertical',e=this.elevation,a=SELFIE.side*this.handSide,up=new THREE.Vector3(0,1,0);
   const photo=PHOTO[this.orientation],tanAcross=Math.tan(THREE.MathUtils.degToRad(photo.fov/2))*this.lensWidth()*photo.aspect;this.u+=(this.faceAt()-this.u)*(dt>0?1-Math.exp(-dt*6):1);
   let d=this.distance(),lens,aim,n,y,x,centre,grip;
@@ -240,7 +253,9 @@ export class Selfie {
   // The arms: the phone's out to the grip (warm start from the last frame's answer), the other on the hip or up in the V
   // by his face (solved once per pose: it hangs on the head, not the phone); both follow smoothly.
   const hip=[HIP.raise,HIP.spread,HIP.elbow,HIP.roll],mirror=new THREE.Vector3(1,1,hand);
-  const sol=solveArm(P,hand,this.arms[hand].angles,grip.clone().applyMatrix4(toTorso),{rest:GRIP_REST,restWeight:.02});this.arms[hand].angles=sol.angles;
+  const want=grip.clone().applyMatrix4(toTorso),short=want.distanceTo(P.arm.position)-armReach(P);
+  if(short>0)P.arm.position.addScaledVector(want.clone().sub(P.arm.position).normalize(),Math.min(SHOULDER_OUT,short)*w);
+  const sol=solveArm(P,hand,this.arms[hand].angles,want,{rest:GRIP_REST,restWeight:.02});this.arms[hand].angles=sol.angles;
   if(v>0&&!this.vArm)this.vArm=solveArm(rig.limbs[-hand],-hand,[.9,.9,2.2,0],this.vWrist(lens,hand,tanAcross).applyMatrix4(toTorso),{dir:V_FOREARM.clone().multiply(mirror).applyQuaternion(turnTorso),dirWeight:.12,rest:[.9,.9,2.2,0],restWeight:.02,steps:14}).angles;
   if(v===0&&this.phase!=='pose')this.vArm=null;
   for(const side of [-1,1]){
@@ -259,8 +274,12 @@ export class Selfie {
   const V=rig.limbs[-hand],raised=reachOf(V,-hand,this.arms[-hand].shown),toLens=lensT.clone().sub(raised.pos).normalize(),fingersUp=new THREE.Vector3(-.15,1,0).normalize().applyQuaternion(turnTorso),vQ=fromAxes(...this.handAxes(fingersUp,toLens,-hand));
   V.hand.quaternion.copy(raised.q).invert().multiply(vQ).slerp(IDENTITY,1-v);
   for(const side of [-1,1])if(this.fingers[side])this.fingers[side].visible=side===-hand&&v>.15;
+  // A modelled figure's own fingers: the V on that hand, the other round the phone.
+  this.ownV=poseFingers(hero,-hand,'v',smooth(v*1.4))&&v>.15;poseFingers(hero,hand,'segura',w);
   // The mouth: a smile while he frames, the open one for the photo.
-  this.setMouth(w<.5?'neutral':v>.25?'grin':'smile');this.grin.visible=v>.25;if(this.grin.visible)this.grin.scale.setScalar(.6+.4*smooth((v-.25)/.5));
+  this.setMouth(w<.5?'neutral':v>.25?'grin':'smile');this.grin.visible=v>.25&&!this.hero.userData.model;if(this.grin.visible)this.grin.scale.setScalar(.6+.4*smooth((v-.25)/.5));
+  // A modelled face smiles with its own shape (person-model.js Sorriso): easing in as he frames, wider for the photo.
+  this.smileK+=((w<.5?0:v>.25?1:.7)-this.smileK)*k;faceShape(hero,'Sorriso',this.smileK);
   hero.updateMatrixWorld(true);
   // The phone: in his hand as he raises or lowers it; framing, where the view is (the hand follows it).
   if(w<.99)this.phone.position.copy(P.hand.getWorldPosition(new THREE.Vector3()).applyMatrix4(toHero)).add(centre.clone().sub(grip));else this.phone.position.copy(centre);
@@ -398,5 +417,5 @@ export class Selfie {
   set('selfieShot','disabled',this.phase!=='frame');if(this.shown.place!==this.place){this.shown.place=this.place;for(const b of this.hud.querySelectorAll('[data-place]'))b.setAttribute('aria-pressed',String(+b.dataset.place===this.place));}
  }
  dispose(){this.finish();this.phone.removeFromParent();this.phone.geometry.dispose();this.grin.removeFromParent();this.grin.geometry.dispose();for(const m of Object.values(this.fingers)){m.removeFromParent();m.geometry.dispose();}this.url&&URL.revokeObjectURL(this.url);this.hud?.remove();globalThis.document?.body?.classList.remove('selfie-mode');}
- info(){return {phase:this.phase,orientation:this.orientation,place:this.place,hand:this.hand,u:this.u,elevation:this.elevation,zoom:this.zoomLevel,distance:this.distance(),v:this.v,photos:this.photos,blob:this.blob?.size??0,note:this.note,lens:this.lens.toArray(),mouth:this.mouthState,fingers:Object.values(this.fingers).some(m=>m.visible),rect:{...this.rect}};}
+ info(){return {phase:this.phase,orientation:this.orientation,place:this.place,hand:this.hand,u:this.u,elevation:this.elevation,zoom:this.zoomLevel,distance:this.distance(),v:this.v,photos:this.photos,blob:this.blob?.size??0,note:this.note,lens:this.lens.toArray(),mouth:this.mouthState,fingers:Object.values(this.fingers).some(m=>m.visible)||!!this.ownV,rect:{...this.rect}};}
 }
