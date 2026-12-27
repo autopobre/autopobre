@@ -47,7 +47,11 @@ export function buildTrackField(data,resolution=1024){
  const nx=resolution,ny=Math.max(2,Math.round(resolution*height/width)),sx=width/nx,sy=height/ny;
  const edge=new Float32Array(nx*ny).fill(FIELD_RANGE),side=new Float32Array(nx*ny).fill(FIELD_RANGE),water=new Float32Array(nx*ny),inside=new Uint8Array(nx*ny),paint=new Float32Array(nx*ny),owner=new Uint8Array(nx*ny).fill(255),bands=[];
  const a=data.samples,n=a.length;
- for(const band of sceneryBands(data)){
+ // A band that is only kept clear (land: the bank under Interlagos' mural) is ground, not paving: its cells count as built
+ // on for the scenery, and the shader still gets their distance to the nearest paving (paved).
+ const all=sceneryBands(data),kept=all.filter(b=>b.land);let paved=edge;
+ for(const band of [...all.filter(b=>!b.land),...kept]){
+  if(band===kept[0])paved=edge.slice();
   const b=band.points,count=b.length,own=bands.push(band.name)-1;
   for(let i=0;i<(band.closed?count:count-1);i++){
    // Band points are [x, y, left x, left y, lo, hi]: measure from its middle line.
@@ -60,7 +64,7 @@ export function buildTrackField(data,resolution=1024){
     for(let k=i0;k<=i1;k++){
      const x=x0+(k+.5)*sx;let u=((x-ax)*dx+(y-ay)*dy)/len2;u=u<0?0:u>1?1:u;
      const ex=x-ax-u*dx,ey=y-ay-u*dy,e=Math.sqrt(ex*ex+ey*ey)-(ph+(qh-ph)*u),index=row+k;
-     if(e<edge[index]){edge[index]=e;owner[index]=own;side[index]=ex*(p[2]+(q[2]-p[2])*u)+ey*(p[3]+(q[3]-p[3])*u)+pc+(qc-pc)*u;}
+     if(e<edge[index]){edge[index]=e;owner[index]=own;if(!band.land)side[index]=ex*(p[2]+(q[2]-p[2])*u)+ey*(p[3]+(q[3]-p[3])*u)+pc+(qc-pc)*u;}
     }
    }
   }
@@ -79,7 +83,7 @@ export function buildTrackField(data,resolution=1024){
  // owner: the band each cell's distance is to (its name in bands): grass keeps further off a garage than off the lap.
  const field={data,owner,bands,nx,ny,x0,y0,width,height,sx,sy,edge,side,water,inside,paint,texture,
   cell(x,y){const k=Math.floor((x-x0)/sx),j=Math.floor((y-y0)/sy);return k<0||j<0||k>=nx||j>=ny?-1:j*nx+k;},
-  upload(){const out=texture.image.data,h=THREE.DataUtils.toHalfFloat;for(let i=0;i<nx*ny;i++){out[i*4]=h(edge[i]);out[i*4+1]=h(side[i]);out[i*4+2]=h(water[i]);out[i*4+3]=h(inside[i]+Math.min(paint[i],1)*.49);}texture.needsUpdate=true;}
+  upload(){const out=texture.image.data,h=THREE.DataUtils.toHalfFloat;for(let i=0;i<nx*ny;i++){out[i*4]=h(paved[i]);out[i*4+1]=h(side[i]);out[i*4+2]=h(water[i]);out[i*4+3]=h(inside[i]+Math.min(paint[i],1)*.49);}texture.needsUpdate=true;}
  };
  field.upload();
  return field;

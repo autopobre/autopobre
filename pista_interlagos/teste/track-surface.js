@@ -1,6 +1,6 @@
 import * as THREE from 'three';
 import {TestCar,clamp,wrap,GUARDRAIL_CLEARANCE,guardrailClearance,guardrailSections,guardrailPresent} from './physics.js';
-import {pitLane,CURVELO_PIT} from './pit-lane.js';
+import {pitLane,CURVELO_PIT,muralViews} from './pit-lane.js';
 import {inBranchGap} from './branch-lane.js';
 import {branchLayouts,stationZ,branchRoadOffset,branchKerbSegment} from './branch-layout.js';
 import {sceneryBands,bandClearance} from './track-clearance.js';
@@ -41,9 +41,10 @@ const boardCache=new WeakMap();
 // side, the distance from the asphalt's edge): no billboard stands there on that side, in front of a building the lap was
 // laid to show (the Iate's glass front behind "Lanchonete da Tia"). The span grows with the distance; landmarks over
 // 150 m off the asphalt (the Mineirão from the far side of its plaza) are seen over the boards anyway.
+// Interlagos' mural too (pit-lane.js).
 export function landmarkView(data,s,side,half=0){
  const L=data.meta.reconstructed_xy_m;
- for(const m of data.scenery?.landmarks??[]){const v=m.lap;if(!v||v.edge_d>150||v.side!==side)continue;let d=Math.abs(s-v.s)%L;d=Math.min(d,L-d);if(d<60+Math.max(0,v.edge_d)*.5+half)return true;}
+ for(const m of data.scenery?.landmarks??muralViews(data)){const v=m.lap;if(!v||v.edge_d>150||v.side!==side)continue;let d=Math.abs(s-v.s)%L;d=Math.min(d,L-d);if(d<60+Math.max(0,v.edge_d)*.5+half)return true;}
  return false;
 }
 export function billboardSpots(data){

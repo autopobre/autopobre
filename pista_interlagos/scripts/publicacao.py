@@ -8,7 +8,7 @@ ROOT = Path(__file__).resolve().parents[2]
 GAME = 'pista_interlagos/teste/'
 MODULES = (
     'pilot-profile.js', 'ai-records.js', 'ai-record-references.js',
-    'car-condition.js', 'fuel.js', 'pit-lane.js', 'interlagos-pit.js', 'pit-building.js', 'pit-box99.js', 'pit-crew.js', 'person-model.js', 'pit-textures.js', 'on-foot.js', 'free-walk.js', 'selfie.js', 'selfie.css', 'pitstop.js', 'pitstop.css',
+    'car-condition.js', 'fuel.js', 'pit-lane.js', 'interlagos-pit.js', 'interlagos-marks.js', 'interlagos-marks-data.js', 'interlagos-mural.js', 'interlagos-footbridge.js', 'interlagos-water-tower.js', 'pit-building.js', 'pit-box99.js', 'pit-crew.js', 'person-model.js', 'pit-textures.js', 'on-foot.js', 'free-walk.js', 'selfie.js', 'selfie.css', 'pitstop.js', 'pitstop.css',
     'circuits.js', 'curvelo-data.js', 'curvelo-scene.js', 'open-circuit.js', 'track-clearance.js', 'track-verge.js', 'interlagos-stands.js',
     'cliff-edge.js', 'cliff-fall.js', 'cliff-scenery.js', 'far-terrain.js', 'explosion.js',
     'drift-arena.js', 'drift-arena-world.js', 'drift-score.js', 'drift-physics.js', 'drift-arena-ai.js', 'drift-arena-props.js', 'drift-arena-mode.js', 'drift-arena-scene.js', 'drift-arena-stadium.js', 'arena.css',
@@ -113,7 +113,7 @@ ASSETS = (
     'texturas/asfalto_creditos.txt', 'texturas/cockpit_faixa_invent.png',
     'texturas/brita_diff_v1.jpg', 'texturas/concreto_diff_v1.jpg', 'texturas/concreto_parede_v1.jpg', 'texturas/torcida_v1.webp', 'texturas/torcida_camisas_v1.webp', 'texturas/terreno_creditos.txt',
     'texturas/folhagem_v1.webp', 'texturas/folhagem_nor_v1.webp', 'texturas/casca_v1.jpg', 'texturas/folhagem_creditos.txt',
-    'texturas/fachadas_v1.webp', 'texturas/fachadas_mapa_v1.webp', 'texturas/fachadas_v1_p.webp', 'texturas/fachadas_mapa_v1_p.webp', 'texturas/fachadas_creditos.txt',
+    'texturas/mural_interlagos_v1.webp', 'texturas/mural_interlagos_v1_p.webp', 'texturas/mural_creditos.txt', 'texturas/fachadas_v1.webp', 'texturas/fachadas_mapa_v1.webp', 'texturas/fachadas_v1_p.webp', 'texturas/fachadas_mapa_v1_p.webp', 'texturas/fachadas_creditos.txt',
     'texturas/interior/aluminio_escovado_diff.jpg', 'texturas/interior/aluminio_escovado_nor_gl.jpg',
     'texturas/interior/aluminio_escovado_rough.jpg', 'texturas/interior/borracha_diff.jpg',
     'texturas/interior/borracha_nor_gl.jpg', 'texturas/interior/camurca_diff.jpg',

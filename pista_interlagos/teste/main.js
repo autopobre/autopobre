@@ -76,6 +76,7 @@ import {LakeContact} from './lake-contact.js';
 import {fitGround,applyGroundHeights,groundHeight} from './track-clearance.js';
 import {smoothVerges} from './track-verge.js';
 import {createGrandstands} from './interlagos-stands.js';
+import {createInterlagosMarks} from './interlagos-marks.js';
 import {createTrackside} from './trackside.js';
 import {createFlagField,dropFlagField} from './trackside-flags.js';
 import {updatePeople,setPeopleReach,hitPeople,takePeopleEvents,tumbleInfo,forgetPeople} from './pit-crew.js';
@@ -2864,6 +2865,9 @@ async function loadCircuit(){
   // Lakes come out of the orthophoto: their beds, already dug in the physics ground, are dug into the
   // visible terrain too, before flattenStatic copies it into the static batches.
   landscape=createLandscape({data,field:landscapeField,ortho,ground:(x,y)=>groundHeight(data.terrain,groundFit.heights,x,y),mobile:scenery.mobile,density:scenery.density,lod:scenery.lod,lean:sceneryLevel==='basico'});
+  // The mural, the footbridge and the water tower (interlagos-marks.js), before the trees and houses round them are cleared.
+  const marks=createInterlagosMarks(data,{mobile:scenery.mobile,lean:sceneryLevel==='basico',level:sceneryLevel,ground:(x,y)=>groundHeight(data.terrain,groundFit.heights,x,y),textures:terrainTextures,road:roadSurface});
+  circuitExtras.push(marks);scene.add(marks.root);cameraObstacles.push(...marks.obstacles);landscape.clearAround(marks.clearings);landscape.stats.extras={[marks.root.name]:marks.stats};
   // Tyres throw dirt only off the photo's paving and the painted run-off: those smoke like asphalt.
   if(ortho)tyreSmoke.soft=looseGround(landscapeField,ortho);
   if(landscape.digLakeBeds(groundFit.heights))track.scene.traverse(o=>{if(o.material?.userData.terrain)applyGroundHeights(o.geometry,data,groundFit.heights);});
@@ -2904,8 +2908,8 @@ async function loadCircuit(){
  // The story's podium (immersive-visuals.js, circuits.js podium) stands in a clearing: on a wooded plateau (the Chapada)
  // the trees round it go, before they become posts.
  {const [s,d]=circuit.podium??[35,-32],p=podiumPoint(data,s,d);landscape.clearAround([{x:p.x,y:-p.z,r:24}]);}
- // The trees left standing are posts the Opala can hit.
- treeField=new TreeField(landscape.trunks(),{mobile:scenery.mobile});scene.add(treeField.points);car.posts=treeField;
+ // The trees left standing are posts the Opala can hit, and so are the landmarks' piers (solids: interlagos-marks.js).
+ treeField=new TreeField(landscape.trunks(),{mobile:scenery.mobile});for(const extra of circuitExtras)if(extra.solids)treeField.addSolids(extra.solids);scene.add(treeField.points);car.posts=treeField;
  // The woods, houses and horizon are placed once too (the lake's wave patch under the car stays live). Past FAR_MERGE_GAP
  // metres (beyond the probe's faces and the sun's box) the pieces of the walls, fences, banners, ground and houses within a
  // square are one draw each (perf-probe.js farMerge: the far shore across a lake was hundreds of draws); then every wide
@@ -3007,6 +3011,8 @@ async function loadCircuit(){
  // circuit seen from its grid (Pista) is drawn at the first race frame, once the track shows (car-reflections.js).
  // The sky's photograph (asked for with the weather above) in before the race shows; a slow line starts under the drawn one.
  await sky.ready();
+ // And the pictures of the circuit's landmarks (the mural of Interlagos).
+ await Promise.all(circuitExtras.map(extra=>extra.ready?.()));
  carReflections.useRaceMap();await carReflections.compile(scene);
  // The cabin's batched copy for the outside views (cockpit.js outsideBatch) is built now, so its programs compile here.
  updateCar(1);updateCamera(1);cockpit.outsideBatch();driver.update(car,0);batchCar();landscape.revealWaves(true);try{await cinematic.compile(scene,camera);await landscape.compileWater(renderer,scene,camera);keptSun.prepare();await sendAhead(renderer,[carBody,...(immersive?.visual?.rivals??[]).flatMap(r=>[r,r.userData.detail]),...sceneryAhead()]);rehearseCockpit();}catch(err){console.warn(err);}finally{landscape.revealWaves(false);}

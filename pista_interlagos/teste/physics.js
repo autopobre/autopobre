@@ -123,10 +123,11 @@ const BODY_POINTS=[-1,-.75,-.5,-.25,0,.25,.5,.75,1].flatMap(u=>[[u,-1],[u,1]]).c
 // Game-art selection from the GeoSampa overview, not a surveyed barrier inventory.
 // Open the run-offs and infield; retain selected straight and boundary sections.
 // On the left, the pit wall takes over from the pit entry after the Cafe
-// until the pit exit rejoins on the back straight.
+// until the pit exit rejoins on the back straight. On the left at the Laranjinha the run-off is paved out to the mural's
+// own barrier (pit-lane.js), which takes over behind the end of the rail.
 const INTERLAGOS_RAILS={
  '-1':[[0,160],[700,1300],[1780,1980],[2260,2420],[2610,2780],[3310,Infinity]],
- '1':[[885,1200],[1950,2180],[3490,3900]]
+ '1':[[885,1200],[1950,2112],[3490,3900]]
 };
 const FULL_RAIL=[[0,Infinity]];
 // Circuits built from open data carry their own sections (meta.rails, by side).

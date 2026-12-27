@@ -1,0 +1,14 @@
+Mural do Autódromo de Interlagos (mural_interlagos_v1.webp e mural_interlagos_v1_p.webp)
+
+Desenho novo, feito para o Auto-Pobre Racing por IA a partir de descrições em texto, em homenagem ao mural "Nós Somos São
+Paulo", de Eduardo Kobra, pintado em 2026 no muro do Autódromo de Interlagos. Não é uma reprodução da obra.
+
+O mural de verdade mostra Ayrton Senna e pessoas da cidade de São Paulo. O do jogo homenageia, com o Senna, os pilotos
+brasileiros que a crítica pública sentiu falta ali: Wilson Fittipaldi, Nelson Piquet, Emerson Fittipaldi, José Carlos Pace,
+Rubens Barrichello, Felipe Massa e Chico Landi. Entre eles, marcos de São Paulo: o Pateo do Collegio, a Catedral da Sé, o
+Pacaembu, o Masp, o Theatro Municipal, o Monumento às Bandeiras e a Oca.
+
+São retratos pintados, uma homenagem: nenhuma foto foi usada para gerar as imagens. O jogo não tem ligação com o artista, com os
+pilotos, com as famílias deles ou com as equipes, e nenhum deles participou do jogo ou o aprovou.
+
+Montagem: scripts/gerar_mural_interlagos.py. Originais, descrições e fontes: geracoes_jogo/v11_mural_interlagos.

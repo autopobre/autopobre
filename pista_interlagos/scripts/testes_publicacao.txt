@@ -61,4 +61,6 @@ testar_arvores_modelo
 testar_carro_lote
 testar_chao_longe
 testar_predios_cidade
+testar_marcos_interlagos
+testar_passarela_caixa
 testar_amassados

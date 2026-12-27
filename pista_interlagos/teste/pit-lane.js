@@ -1,3 +1,5 @@
+import {WALL_LINE} from './interlagos-marks-data.js';
+
 const smooth=t=>{t=Math.max(0,Math.min(1,t));return t*t*(3-2*t);};
 // Fictional service lane on the inside of Curvelo's main straight, with the garage row
 // behind it where it runs at its full offset: Box 99 at s = 20, the Lanchonete da Tia
@@ -58,9 +60,9 @@ export function pitGeometry(data){
   bucket(grid,Math.min(p[c.x],q[c.x])-reach,Math.min(p[c.y],q[c.y])-reach,Math.max(p[c.x],q[c.x])+reach,Math.max(p[c.y],q[c.y])+reach,i);
  }
  // The walls' segments also as physics.js barrierHit meets them (branch-lane.js's fields): each wall's two ends free,
- // met from either side (ox, oy 0).
+ // met from either side (ox, oy 0). Interlagos' mural and the barrier at its foot (muralWalls below) are met the same way.
  const walls=[],wallGrid=new Map();
- for(const wall of P.walls)for(let i=0,last=wall.points.length-2;i<=last;i++){
+ for(const wall of [...P.walls,...muralWalls(data)])for(let i=0,last=wall.points.length-2;i<=last;i++){
   const [x1,y1,z1,t1]=wall.points[i],[x2,y2,z2,t2]=wall.points[i+1],half=(t1+t2)/4,segment={x1,y1,x2,y2,half,name:wall.name,top:Math.max(z1,z2)+wall.height,low:wall.height<=1.15&&!wall.fence,free1:i===0,free2:i===last,ox:0,oy:0};
   walls.push(segment);bucket(wallGrid,Math.min(x1,x2)-4-half,Math.min(y1,y2)-4-half,Math.max(x1,x2)+4+half,Math.max(y1,y2)+4+half,segment);
  }
@@ -160,4 +162,157 @@ export function wallContact(geo,x,y,heading,body=OPALA_PLAN){
   if(depth>0&&(!best||depth>best.depth))best={depth,nx,ny,name:w.name};
  }
  return best;
+}
+
+// --- Interlagos' retaining wall, the one with the mural (user, 2026-12-27), as plain geometry: it holds up the pit lane
+// over the Laranjinha's run-off, where the city's laser survey has it (interlagos-marks-data.js WALL_LINE), with the
+// paving behind it and the barrier along the run-off. The cars and the walker (pitGeometry), the ground and the scenery
+// (track-clearance.js) and the picture (interlagos-mural.js) all take it from here. Track metres: x east, y north, z up;
+// m along the wall from its south end, e out of its face, toward the run-off. Every other circuit: null.
+
+// The picture: LENGTH metres of wall from SOUTH on, HEIGHT from its foot to the top of the coping, in ROWS strips of its
+// file (scripts/gerar_mural_interlagos.py). The coping stands LIP over the ground it holds and BAND of it juts out OUT.
+export const MURAL=Object.freeze({south:4,length:225,height:8.17,rows:4,step:2.25,lip:.12,band:.62,out:.1,thick:.45,atlas:[4096,2048,16,8]});
+// The barrier at the run-off's edge (the city's 2020 orthophoto), its track side from north to south; the last stretch
+// closes the mouth of the old circuit's road, behind the end of the lap's guardrail.
+const BARRIER_LINE=[[-350.2,301.2],[-359.8,295],[-367.1,290.4],[-373.5,285.4],[-381.7,276.7],[-389,266.2],[-394.4,256.2],[-398.2,247],[-399.8,237],[-400.4,228],[-400.6,218.8],[-399.9,212],[-397.2,200.6],[-394.4,188.8],[-390.3,173.3],[-385.9,161.9],[-383,150],[-379.9,139.8],[-375.8,123.5],[-371.7,107.1],[-368.5,91.6],[-365.3,78],[-361.7,67.9],[-357.1,57.9],[-351.6,48.8],[-345.5,41.8],[-338,38.2],[-329.5,38.6],[-322.5,43.2],[-317.5,49.8],[-312.6,54.8],[-307.5,56.9],[-302.5,56.4]];
+export const BARRIER=Object.freeze({height:1,thick:1});
+// The lap's stretch whose left side is paved out to that barrier.
+const RUNOFF=[2106,2390];
+const clamp=(v,a=0,b=1)=>v<a?a:v>b?b:v,ease=(a,b,v)=>smooth((v-a)/(b-a));
+
+const plans=new WeakMap();
+// Interlagos as surveyed: its own pit lane, no open-data scenery, no id (the Node checks give it one).
+export const hasMural=data=>!!data.pit&&!data.scenery&&(data.meta?.id??'interlagos')==='interlagos'&&data.pit.walls.some(w=>w.name==='Muro_externo_boxes');
+export function muralPlan(data){
+ if(!hasMural(data))return null;
+ let plan=plans.get(data);if(!plan)plans.set(data,plan=buildPlan(data));return plan;
+}
+function buildPlan(data){
+ const W=WALL_LINE,at=[0];for(let i=1;i<W.length;i++)at.push(at[i-1]+Math.hypot(W[i][0]-W[i-1][0],W[i][1]-W[i-1][1]));
+ const total=at.at(-1),raw=(m,k)=>{let i=1;while(i<W.length-1&&at[i]<m)i++;const u=(m-at[i-1])/(at[i]-at[i-1]);return W[i-1][k]+(W[i][k]-W[i-1][k])*u;};
+ // The face at m: its point, along the wall (tx, ty) northward and out of it (ex, ey), the coping's top, the ground at
+ // its foot: at the ends, where the bank climbs the wall, as surveyed; along the middle at the picture's own foot (the
+ // survey's half metre of grass and rubble there is cleared: the painted wall shows whole).
+ const face=m=>{
+  m=clamp(m,0,total);const a=Math.max(0,m-3),b=Math.min(total,m+3),dx=raw(b,0)-raw(a,0),dy=raw(b,1)-raw(a,1),l=Math.hypot(dx,dy),top=raw(m,2)+MURAL.lip,base=top-MURAL.height,rise=raw(m,3)-base;
+  return {m,x:raw(m,0),y:raw(m,1),tx:dx/l,ty:dy/l,ex:dy/l,ey:-dx/l,top,base,foot:base+rise*ease(.9,2.2,rise)};
+ };
+ const cuts=[0,2],{south,length,step}=MURAL;for(let k=0;k<=Math.round(length/step);k++)cuts.push(south+k*step);for(let m=south+length+step;m<total-.5;m+=step)cuts.push(m);cuts.push(total);
+ const stations=cuts.map(face);
+ // Behind it, to the pit lane's outer wall: how far that wall's line is from the face, straight back.
+ const outer=data.pit.walls.filter(w=>w.name==='Muro_externo_boxes').flatMap(w=>w.points.slice(1).map((q,i)=>[w.points[i],q]));
+ for(const s of stations){
+  s.back=Infinity;for(const [p,q] of outer)s.back=Math.min(s.back,ray(s.x,s.y,-s.ex,-s.ey,p[0],p[1],q[0],q[1]));
+ }
+ return {data,total,face,stations,barrier:barrierLine(data)};
+}
+// The barrier's line as a smooth curve, a point every step metres: its track side, the way back from the track (bx, by),
+// the ground under it.
+function barrierLine(data,step=1.25){
+ const P=BARRIER_LINE,fine=[],g=(i,k)=>P[clamp(i,0,P.length-1)][k];
+ for(let i=0;i+1<P.length;i++)for(let j=0;j<8;j++){const u=j/8,c=k=>{const a=g(i-1,k),b=g(i,k),d=g(i+1,k),e=g(i+2,k);return .5*(2*b+(d-a)*u+(2*a-5*b+4*d-e)*u*u+(3*b-a-3*d+e)*u*u*u);};fine.push([c(0),c(1)]);}
+ fine.push(P.at(-1));
+ const at=[0];for(let i=1;i<fine.length;i++)at.push(at[i-1]+Math.hypot(fine[i][0]-fine[i-1][0],fine[i][1]-fine[i-1][1]));
+ const n=Math.round(at.at(-1)/step),out=[];let j=1;
+ for(let i=0;i<=n;i++){const m=at.at(-1)*i/n;while(j<fine.length-1&&at[j]<m)j++;const u=(m-at[j-1])/(at[j]-at[j-1]);out.push({m,x:fine[j-1][0]+(fine[j][0]-fine[j-1][0])*u,y:fine[j-1][1]+(fine[j][1]-fine[j-1][1])*u});}
+ out.forEach((p,i)=>{const a=out[Math.max(0,i-1)],b=out[Math.min(n,i+1)],l=Math.hypot(b.x-a.x,b.y-a.y);p.bx=(b.y-a.y)/l;p.by=-(b.x-a.x)/l;p.raw=terrainZ(data.terrain,p.x,p.y);});
+ // Its top runs level over the grid's small bumps: the ground's mean over some 15 m.
+ out.forEach((p,i)=>{let sum=0,z=0;for(let k=-9;k<=9;k++){const q=out[i+k];if(!q)continue;const w=Math.exp(-k*k/40);sum+=w;z+=q.raw*w;}p.z=z/sum;});
+ return out;
+}
+function terrainZ(t,x,y){const fx=clamp((x-t.x0)/t.step,0,t.nx-1.001),fy=clamp((y-t.y0)/t.step,0,t.ny-1.001),i=Math.floor(fx),j=Math.floor(fy),u=fx-i,v=fy-j,k=j*t.nx+i;return (t.z[k]*(1-u)+t.z[k+1]*u)*(1-v)+(t.z[k+t.nx]*(1-u)+t.z[k+t.nx+1]*u)*v;}
+// Distance from (x, y) along (dx, dy) to the segment p-q; Infinity when it misses it. And to the barrier's track side.
+function ray(x,y,dx,dy,px,py,qx,qy){
+ const ex=qx-px,ey=qy-py,d=dx*ey-dy*ex;if(Math.abs(d)<1e-9)return Infinity;
+ const w=((px-x)*ey-(py-y)*ex)/d,u=((px-x)*dy-(py-y)*dx)/d;return u>=-1e-6&&u<=1+1e-6&&w>0?w:Infinity;
+}
+// The barrier's ground beside (x, y), null away from it.
+function nearestZ(line,x,y){let best=4,z=null;for(const p of line){const d=(p.x-x)**2+(p.y-y)**2;if(d<best){best=d;z=p.z;}}return z;}
+function toBarrier(line,x,y,dx,dy){let best=Infinity;for(let i=1;i<line.length;i++)best=Math.min(best,ray(x,y,dx,dy,line[i-1].x,line[i-1].y,line[i].x,line[i].y));return best;}
+
+// As walls of the pit lane's kind (pitGeometry): the barrier, low enough to jump on foot (his feet sink a little into its
+// top), and the wall with its fence, closed at both ends against the pit lane's outer wall: nobody drives or walks behind the picture.
+export function muralWalls(data){
+ const plan=muralPlan(data);if(!plan)return [];
+ const half=MURAL.thick/2,mid=s=>[s.x-s.ex*half,s.y-s.ey*half,s.base,MURAL.thick],end=s=>[s.x-s.ex*s.back,s.y-s.ey*s.back,s.base,MURAL.thick],S=plan.stations;
+ return [{name:'Barreira_mural',points:plan.barrier.filter((p,i,all)=>i%2===0||i===all.length-1).map(p=>[p.x+p.bx*BARRIER.thick/2,p.y+p.by*BARRIER.thick/2,p.z,BARRIER.thick]),height:BARRIER.height-.2,fence:0},
+  {name:'Muro_mural',points:[end(S[0]),...S.map(mid),end(S.at(-1))],height:MURAL.height,fence:4}];
+}
+
+// The bands nothing of the scenery stands in (track-clearance.js sceneryBands): the paved run-off, and from the
+// barrier back over the bank and the wall to the pit lane (land: kept clear, but earth and grass, no paving).
+export function muralBands(data){
+ const plan=muralPlan(data);if(!plan)return [];
+ return [{name:'escape_mural',margin:0,points:runoffStations(data,plan).map(r=>[r.p[1],r.p[2],r.p[9],r.p[10],r.p[4]/2,r.p[4]/2+r.reach+BARRIER.thick])},
+  {name:'mural',margin:0,land:true,points:plan.stations.filter((s,i)=>i%2===0||i===plan.stations.length-1).map(s=>[s.x,s.y,s.ex,s.ey,-s.back,Math.min(26,toBarrier(plan.barrier,s.x,s.y,s.ex,s.ey))])}];
+}
+// The stretch of the lap it is seen from (track-surface.js landmarkView): no billboard in front of it.
+const VIEWS=Object.freeze([{lap:{s:2170,side:1,edge_d:150}},{lap:{s:2145,side:-1,edge_d:80}}]);
+export const muralViews=data=>hasMural(data)?VIEWS:[];
+
+function runoffStations(data,plan){
+ return plan.runoff??=data.samples.filter(p=>p[0]>=RUNOFF[0]&&p[0]<=RUNOFF[1]).map(p=>{
+  const l=Math.hypot(p[9],p[10]),lx=p[9]/l,ly=p[10]/l,hw=p[4]/2,x=p[1]+lx*hw,y=p[2]+ly*hw;
+  // Past the barrier's north end the paving narrows back to the lap's edge.
+  let reach=toBarrier(plan.barrier,x,y,lx,ly);const last=Math.max(0,(p[0]-2340)/(RUNOFF[1]-2340));
+  if(!(reach<60))reach=last>0?19*(1-smooth(last))+.6:12;
+  return {s:p[0],p,x,y,lx,ly,reach};
+ });
+}
+
+const grounds=new WeakMap();
+// What is laid on the ground round the wall, on the heights the cars drive on (sample: physics.js TestCar.sample):
+// runoff, rows of points from the lap's edge to the barrier; terrace, rows from the coping back to the pit lane, the
+// ground the wall holds up. Each row: points [x, y, z].
+export function muralGround(data,sample){
+ const plan=muralPlan(data);if(!plan)return null;let G=grounds.get(data);if(G)return G;
+ // The lap's asphalt is drawn 1.5 cm under the plane the car drives on: the paving beside it a little lower, tucked
+ // under its edge, and into the ground at the two ends.
+ const stations=runoffStations(data,plan),runoff=stations.map((r,i)=>{
+  const far=r.reach+.3,near=[-.25,1.15,2.3,3.4].filter(d=>d<far-.6),n=9,d0=near.at(-1),offs=[...near];for(let k=1;k<=n;k++)offs.push(d0+(far-d0)*k/n);while(offs.length<13)offs.push(far);
+  const end=i===0||i===stations.length-1?.08:0;
+  // (Against the barrier it evens out the grid's bumps, two hands at most, that the barrier's own straight foot runs over.)
+  const foot=nearestZ(plan.barrier,r.x+r.lx*r.reach,r.y+r.ly*r.reach);
+  return offs.map((d,k)=>{const x=r.x+r.lx*d,y=r.y+r.ly*d,z=sample(x,y).z;return [x,y,z+(foot===null?0:clamp(foot+.055-z,-.3,.1)*ease(r.reach-4,r.reach-1,d))-(k===0?.05:.025)-end];});
+ });
+ const terrace=plan.stations.map(s=>{
+  const p=d=>[s.x-s.ex*d,s.y-s.ey*d];let w=1;for(;w<18;w+=.1){const q=sample(...p(w));if(q.pit||Math.abs(q.d)<=q.width/2)break;}
+  const q=sample(...p(w)),edge=q.z-.03,near=MURAL.thick-.05,z0=s.top-MURAL.lip,row=[near,near+(w-near)*.33,near+(w-near)*.67,w].map((d,k)=>[...p(d),z0+(edge-z0)*k/3]),tuck=p(w+.4);
+  s.terrace=w;row.push([...tuck,sample(...tuck).z-.09]);return row;
+ });
+ // The height of what is drawn at (x, y) round the wall: the paving behind it, the ground cleared at its foot, given the
+ // drawn ground's own height there; undefined away from it. (The physics' ground is a 4 m grid: it smears the wall's
+ // drop into a slope no car reaches, but on foot he would walk up the picture.)
+ const S=plan.stations,floor=(x,y,z)=>{
+  if(x<-425||x>-365||y<38||y>296)return undefined;let best=1e9,k=-1,u=0;
+  for(let i=0;i+1<S.length;i++){const a=S[i],b=S[i+1],dx=b.x-a.x,dy=b.y-a.y,v=clamp(((x-a.x)*dx+(y-a.y)*dy)/(dx*dx+dy*dy)),d=Math.hypot(x-a.x-dx*v,y-a.y-dy*v);if(d<best){best=d;k=i;u=v;}}
+  const a=S[k],b=S[k+1],mix=(p,q)=>p+(q-p)*u,out=(x-mix(a.x,b.x))*mix(a.ex,b.ex)+(y-mix(a.y,b.y))*mix(a.ey,b.ey),along=(x-mix(a.x,b.x))*a.tx+(y-mix(a.y,b.y))*a.ty;
+  if(Math.abs(along)>.5||best>14)return undefined;
+  if(out>=0)return out<CLEARED?Math.min(z,mix(a.foot,b.foot)):undefined;
+  const w=mix(a.terrace,b.terrace);if(-out>w)return undefined;
+  return mix(terrace[k][0][2],terrace[k+1][0][2])+(mix(terrace[k][3][2],terrace[k+1][3][2])-mix(terrace[k][0][2],terrace[k+1][0][2]))*clamp((-out-.4)/(w-.4));
+ };
+ G={plan,runoff,terrace,floor};grounds.set(data,G);return G;
+}
+// How far out of the wall's face the ground is cleared down to its foot.
+const CLEARED=5;
+// Ceilings for the drawn ground (track-clearance.js groundLimits): under the two pavings, over the ground cleared at the
+// wall's foot, and at every node of the grid behind the face whose triangles could show in front of it (or slope the
+// light on those that do), down to the foot: one node left high there is a wedge of earth over the picture. The nodes
+// come first: the fit takes the limits in turn, and a point on the face lowered before the high node behind it would
+// dig a trench in front of it.
+export function muralLimits(data,sample,{quad,add}){
+ const G=muralGround(data,sample);if(!G)return;const {plan,runoff,terrace}=G,S=plan.stations,t=data.terrain;
+ for(const s of S){
+  // (By the wall's two ends only as far as the pit lane's outer wall: past them the ground behind it is in the open.)
+  const reach=s.m<5||s.m>plan.total-5?s.back+.2:Math.min(6.6,s.terrace+2.4),i0=Math.ceil((s.x-8-t.x0)/t.step),i1=Math.floor((s.x+8-t.x0)/t.step),j0=Math.ceil((s.y-8-t.y0)/t.step),j1=Math.floor((s.y+8-t.y0)/t.step);
+  // (The stations are 2.25 m apart: every node within reach of the wall is beside one of them.)
+  for(let j=j0;j<=j1;j++)for(let i=i0;i<=i1;i++){const x=t.x0+i*t.step,y=t.y0+j*t.step,out=(x-s.x)*s.ex+(y-s.y)*s.ey,along=(x-s.x)*s.tx+(y-s.y)*s.ty;if(out<CLEARED&&out>-reach&&Math.abs(along)<=1.3)add(x,y,s.foot-.05);}
+ }
+ for(let i=0;i+1<S.length;i++){const a=S[i],b=S[i+1],at=(s,d)=>[s.x+s.ex*d,s.y+s.ey*d,s.foot-.05];quad(at(a,0),at(b,0),at(b,CLEARED),at(a,CLEARED));}
+ for(const [rows,by] of [[runoff,.045],[terrace,.06]])for(let i=0;i+1<rows.length;i++)for(let k=0;k+1<rows[i].length;k++){
+  const q=[rows[i][k],rows[i+1][k],rows[i+1][k+1],rows[i][k+1]].map(p=>[p[0],p[1],p[2]-by]);
+  if(Math.abs((q[2][0]-q[0][0])*(q[3][1]-q[1][1])-(q[2][1]-q[0][1])*(q[3][0]-q[1][0]))>1e-3)quad(...q);
+ }
 }

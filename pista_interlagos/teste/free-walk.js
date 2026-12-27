@@ -27,6 +27,7 @@ import {createPeople,dressPerson,knockOver,applyPose,clonePose,POSES,OUTFITS,STE
 import {outfitOf} from './story-career.js';
 import {lookOutfit} from './pilot-look.js';
 import {guardrailPresent,guardrailClearance} from './physics.js';
+import {muralGround} from './pit-lane.js';
 import {Selfie} from './selfie.js';
 import {CAFE_MENU,snackState,buySnack,useSnack,stepSnack,snackVerb,snackLabel,snackArms,snackHead,snackHands,showSnacks} from './pitstop.js';
 
@@ -86,6 +87,8 @@ export class FreeWalk {
   // window round the last one), and one for the camera.
   this.walker={pitGeo:car.pitGeo,sample:(x,y)=>this.sample(x,y,'hero')};
   this.groundAt=(x,y)=>this.sample(x,y,'eye').z-.055;
+  // By Interlagos' mural the ground as it is drawn: low up to the wall's face, high behind it (pit-lane.js).
+  this.mural=muralGround(this.data,(x,y)=>car.sample(x,y,car.nearest(x,y,true).i));
   const base=footGround({car:this.walker,pit:layout?.pit??null,layout,blocked:pos=>this.solid(pos)});
   this.ground=(pos,elevation,from)=>{const floor=base(pos,elevation,from);return floor===null||from&&!this.passes(from,pos,elevation)?null:floor;};
   this.selfie=new Selfie({hero:this.hero,emit,hud,...selfie});this.phoneView=false;
@@ -95,7 +98,10 @@ export class FreeWalk {
  // Braking to get out, or out.
  get busy(){return this.stopping||!!this.foot;}
  get touch(){return !!globalThis.document?.body?.classList.contains('touch-device');}
- sample(x,y,which){const hint=this.hints[which],q=this.car.sample(x,y,hint??this.car.index);this.hints[which]=q.i;return q;}
+ sample(x,y,which){
+  const hint=this.hints[which],q=this.car.sample(x,y,hint??this.car.index);this.hints[which]=q.i;
+  const z=q.pit?undefined:this.mural?.floor(x,y,q.z-.055);if(z!==undefined)q.z=z+.055;return q;
+ }
  // F in the car: brake to a stop, then out (drive). F again while it brakes changes his mind.
  request(){if(this.foot)return false;this.stopping=!this.stopping;return true;}
  cancel(){this.stopping=false;}
@@ -264,9 +270,10 @@ export class FreeWalk {
  click(){return this.selfie.busy?this.selfie.phase==='frame'&&this.selfie.shoot():this.press('chute');}
  rightClick(){return !this.selfie.busy&&this.press('passe');}
  // Not where he could stand: the bodies of his car and of the rivals at rest (a moving one throws him instead), the
- // drift arena's wall and solids (drift-arena-world.js), and a lake past wading depth.
+ // drift arena's wall and solids (drift-arena-world.js), a landmark's piers and walls (tree-contact.js addSolids), and a
+ // lake past wading depth.
  solid(pos){
-  const x=pos.x,y=-pos.z;if(inPlan(this.car,x,y,pos.y,MARGIN)||this.car.world?.blocks?.(x,y)||this.play?.blocks(x,y,pos.y))return true;
+  const x=pos.x,y=-pos.z;if(inPlan(this.car,x,y,pos.y,MARGIN)||this.car.world?.blocks?.(x,y)||this.car.posts?.blocks?.(x,y,pos.y)||this.play?.blocks(x,y,pos.y))return true;
   for(const r of this.rivals){const c=r.car??r;if(Math.hypot(c.vx,c.vy)<HIT&&inPlan(c,x,y,pos.y,MARGIN))return true;}
   return (this.water?.(x,y)?.depth??0)>.45;
  }

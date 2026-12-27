@@ -35,6 +35,21 @@ export class TreeField {
   this.stats={hits:0,lastImpact:0,leaves:0};this.pendingSound=0;
  }
  key(i,j){return i*73856093^j*19349663;}
+ // What a landmark stands on the ground: {x, y, z (its foot), r} posts, and {x, y, x2, y2, r} walls that only stop who
+ // walks (blocks). A car meets a post as it meets a trunk; nothing of it shakes.
+ addSolids(list){
+  this.solids=[...this.solids??[],...list];
+  for(const p of list){if(p.x2!==undefined||p.walk)continue;const key=this.key(Math.floor(p.x/CELL),Math.floor(p.y/CELL));if(!this.cells.has(key))this.cells.set(key,[]);this.cells.get(key).push({x:p.x,y:p.y,z:p.z??null,r:p.r,tree:null,shake:null});}
+ }
+ // On foot (free-walk.js): (x, y) at height z in one of them.
+ blocks(x,y,z,margin=.25){
+  for(const p of this.solids??[]){
+   if(p.z!==undefined&&z>p.z+(p.h??1e9))continue;let qx=p.x,qy=p.y;
+   if(p.x2!==undefined){const dx=p.x2-p.x,dy=p.y2-p.y,u=Math.max(0,Math.min(1,((x-p.x)*dx+(y-p.y)*dy)/(dx*dx+dy*dy)));qx+=dx*u;qy+=dy*u;}
+   if(Math.abs(qx-x)<p.r+margin&&Math.hypot(qx-x,qy-y)<p.r+margin)return true;
+  }
+  return false;
+ }
  near(x,y,reach){
   const out=[],i0=Math.floor((x-reach)/CELL),i1=Math.floor((x+reach)/CELL),j0=Math.floor((y-reach)/CELL),j1=Math.floor((y+reach)/CELL);
   for(let i=i0;i<=i1;i++)for(let j=j0;j<=j1;j++){const list=this.cells.get(this.key(i,j));if(list)out.push(...list);}
@@ -77,7 +92,7 @@ export class TreeField {
  }
  // The tree shakes away from the blow and sheds leaves from its crown.
  hit(post,speed,dx,dy){
-  this.stats.hits++;this.stats.lastImpact=speed;
+  this.stats.hits++;this.stats.lastImpact=speed;if(!post.tree)return;
   const amount=Math.min(1,speed/14);post.shake={t:0,amount:.05+.2*amount,dir:[dx,dy]};if(!this.shaking.includes(post))this.shaking.push(post);
   const t=post.tree,count=Math.round((this.mobile?10:25)*(.3+amount)),L=this.leaf;
   LEAF.setRGB(...t.color);

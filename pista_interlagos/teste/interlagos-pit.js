@@ -51,12 +51,15 @@ float fenceWire(float c,float w){
   vec2 q=vec2(vFence.x+vFence.y,vFence.x-vFence.y)/${D.toFixed(4)};
   float a=1.0-(1.0-fenceWire(q.x,wide))*(1.0-fenceWire(q.y,wide)),veil=1.0-(1.0-wide)*(1.0-wide);
   a=mix(a,min(veil*1.1,.62),smoothstep(${near.toFixed(1)},${far.toFixed(1)},length(vViewPosition)));
-  if(fenceMode>1.5)a=a>fract(52.9829189*fract(dot(gl_FragCoord.xy,vec2(.06711056,.00583715))))?1.0:0.0;
+  float grain=fract(52.9829189*fract(dot(gl_FragCoord.xy,vec2(.06711056,.00583715))));
+  // (Four samples a pixel show an alpha in quarters: a veil thinner than an eighth was nothing at all, and where it
+  // crossed the eighth a hard line ran down the fence. Once the wires are finer than the pixels it is spread among them.)
+  if(fenceMode>1.5)a=a>grain?1.0:0.0;else a=max(0.0,a+(grain-.5)*.25*smoothstep(.35,.7,max(fwidth(q.x),fwidth(q.y)))*fenceMode);
   if(a<.004)discard;
   diffuseColor.a=a;
  }`);
  };
- material.customProgramCacheKey=()=>'alambrado-v3';
+ material.customProgramCacheKey=()=>'alambrado-v4';
  // Per pass: multisampled (alpha to coverage), blended (main view without MSAA) or dithered. The main
  // view also decides which list the fence rides in from the next frame on.
  material.userData.onPass=(renderer)=>{

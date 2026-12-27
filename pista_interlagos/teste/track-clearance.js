@@ -1,5 +1,5 @@
 import {TestCar,onDeck,inTunnel,guardrailClearance} from './physics.js';
-import {pitGeometry,locatePit,wallsNear} from './pit-lane.js';
+import {pitGeometry,locatePit,wallsNear,muralBands,muralLimits} from './pit-lane.js';
 import {cliffEdge} from './cliff-edge.js';
 import {branchLayouts,branchBands,branchRoadZ,stationZ,branchKerbSegment} from './branch-layout.js';
 
@@ -85,6 +85,8 @@ export function sceneryBands(data){
   const c=Object.fromEntries(road.columns.map((k,i)=>[k,i]));
   bands.push({name:'trecho_fechado',margin:0,points:road.samples.map(p=>[p[c.x],p[c.y],p[c.lx],p[c.ly],-p[c.width]/2,p[c.width]/2])});
  }
+ // Interlagos' mural (pit-lane.js): its run-off, and the bank and the wall behind it, in full view.
+ bands.push(...muralBands(data));
  for(const b of standLayout(data))
   bands.push({name:'arquibancada',margin:12,points:[-b.length/2,b.length/2].map(a=>[...standPoint(b,a,0),-b.rx,-b.ry,-b.roof.to,-b.apron])});
  // Bridge decks (meta.decks, Floripa): nothing stands beside them, over the water or on the shore far below: no trees,
@@ -254,6 +256,8 @@ export function groundLimits(data){
   for(const row of b.rows)strip(row.from,row.to,row.top-.1);
   strip(b.back,b.back+STAND.wall,b.top+STAND.parapet-.1);
  }
+ // Interlagos' mural: low ground right up to its face, and under the paving on either side of it.
+ muralLimits(data,(x,y)=>probe.sample(x,y,probe.nearest(x,y,true).i),{quad,add});
  return {x:Float64Array.from(xs),y:Float64Array.from(ys),z:Float64Array.from(zs),count:xs.length};
 }
 
