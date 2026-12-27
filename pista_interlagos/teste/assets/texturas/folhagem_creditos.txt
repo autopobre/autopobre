@@ -1,0 +1,17 @@
+Leaves and twigs of folhagem_v1.webp and folhagem_nor_v1.webp: composed for this
+game by scripts/gerar_folhagem.py (branchlets drawn from the photographed leaves
+of these Poly Haven models), license CC0 1.0 (public domain),
+https://polyhaven.com/license
+Jacaranda Tree - Rico Cilliers, Rob Tuytel - https://polyhaven.com/a/jacaranda_tree
+Island Tree 01 - Rob Tuytel, Rico Cilliers - https://polyhaven.com/a/island_tree_01
+Searsia Lucida - James Ray Cock, Jenelle van Heerden - https://polyhaven.com/a/searsia_lucida
+Shrub 01 - Rico Cilliers - https://polyhaven.com/a/shrub_01
+Shrub 02 - Rico Cilliers - https://polyhaven.com/a/shrub_02
+
+Barks of casca_v1.jpg (three tiles of 512 x 512, re-toned), license CC0 1.0:
+Bark Brown 02 - Rob Tuytel - https://polyhaven.com/a/bark_brown_02
+Japanese Zelkova Bark - Charlotte Baglioni - https://polyhaven.com/a/japanese_zelkova_bark
+Palm Tree Bark - Dimitrios Savva, Rico Cilliers - https://polyhaven.com/a/palm_tree_bark
+
+The trees themselves (trunk, limbs, crowns and their distant pictures) are built
+by the game: teste/tree-models.js and teste/tree-field.js.

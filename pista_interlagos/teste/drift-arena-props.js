@@ -7,6 +7,8 @@ import * as THREE from 'three';
 import {mergeGeometries} from 'three/addons/utils/BufferGeometryUtils.js';
 import {ARENA,ITEM_KINDS,MEIA_LUA,ILHA,ZONE_WIDTH,GATE_WIDTH,floorEdge} from './drift-arena.js';
 import {JERSEY} from './street-walls.js';
+import {shrubGeometry,shrubMaterial} from './tree-field.js';
+import {groundNoiseTexture,GROUND_NOISE_GLSL} from './ground-noise.js';
 
 // The asphalt is drawn 3.5 cm over the track file's height (the car's wheels stand at +5.5 cm, physics.js sample).
 export const FLOOR_Y=.035;
@@ -51,6 +53,24 @@ function grassPatch(cx,cy,r0,r1,a0,span,segments){
  for(let i=0;i<p.count;i++){uv[i*2]=p.getX(i)/4;uv[i*2+1]=p.getZ(i)/4;}g.setAttribute('uv',new THREE.BufferAttribute(uv,2));g.deleteAttribute('color');g.computeVertexNormals();return g;
 }
 
+// The planters' lawn: the circuits' green grass (ground-textures.js, layer 2 of the ground's photographs, its mean .18)
+// at two sizes, drier in patches. Their kerbs: paint worn to the concrete, blackened by the tyres.
+function planterMaterial(material,uniforms,pars,body,key){
+ material.onBeforeCompile=shader=>{
+  Object.assign(shader.uniforms,{groundNoiseMap:{value:groundNoiseTexture()},...uniforms});
+  shader.vertexShader=shader.vertexShader.replace('#include <common>','#include <common>\nvarying vec2 vPlan;').replace('#include <begin_vertex>','#include <begin_vertex>\nvPlan=(modelMatrix*vec4(transformed,1.0)).xz;');
+  shader.fragmentShader=shader.fragmentShader.replace('#include <common>',`#include <common>\nvarying vec2 vPlan;${pars}\n${GROUND_NOISE_GLSL}`).replace('#include <color_fragment>','#include <color_fragment>\n'+body);
+ };
+ material.customProgramCacheKey=()=>key;return material;
+}
+const planterGrass=ground=>ground?planterMaterial(new THREE.MeshStandardMaterial({name:'Grama_canteiro',roughness:.95}),{gGround:{value:ground}},'uniform sampler2DArray gGround;',`
+ vec3 lawn=mix(texture(gGround,vec3(vPlan/2.7,2.0)).rgb,texture(gGround,vec3(vPlan.yx/9.0+.37,2.0)).rgb,.35);vec4 patchy=groundNoise4(vPlan*.35);
+ float dry=smoothstep(.45,.75,patchy.r*.7+groundNoise4(vPlan*1.9).g*.3);
+ diffuseColor.rgb=mix(vec3(.062,.092,.031),vec3(.17,.15,.075),dry*.7)*(.85+.3*patchy.b)*dot(lawn,vec3(.2126,.7152,.0722))/.18;`,'arena-canteiro-v1'):new THREE.MeshStandardMaterial({name:'Grama_canteiro',color:0x46602f,roughness:.95});
+const wornKerb=()=>planterMaterial(new THREE.MeshStandardMaterial({name:'Zebra_pintada',vertexColors:true,roughness:.66}),{},'',`
+ vec4 k1=groundNoise4(vPlan*1.1),k2=groundNoise4(vPlan*7.0+3.3),k3=groundNoise4(vPlan*37.0);
+ diffuseColor.rgb=mix(diffuseColor.rgb*(.74+.16*k2.r+.1*k3.g),vec3(.21,.2,.185)*(.7+.5*k3.r),.9*smoothstep(.55,.63,k1.r*.4+k2.g*.36+k3.b*.24));
+ diffuseColor.rgb*=1.0-.5*smoothstep(.42,.72,k1.b*.6+k2.b*.4);`,'arena-zebra-v1');
 function signTexture(text){
  const canvas=document.createElement('canvas');canvas.width=1024;canvas.height=80;const ctx=canvas.getContext('2d');
  ctx.fillStyle='#172b27';ctx.fillRect(0,0,1024,80);ctx.fillStyle='#ffdb32';ctx.font='bold 54px sans-serif';ctx.textAlign='center';ctx.textBaseline='middle';ctx.fillText(text,512,42,980);
@@ -62,14 +82,14 @@ export class ArenaProps{
   this.materials={
    cone:new THREE.MeshStandardMaterial({name:'Cone',vertexColors:true,roughness:.55}),
    rubber:new THREE.MeshStandardMaterial({name:'Pneu_borracha',color:0x161616,roughness:.88}),
-   kerb:new THREE.MeshStandardMaterial({name:'Zebra_pintada',vertexColors:true,roughness:.6}),
-   grass:new THREE.MeshStandardMaterial({name:'Grama_canteiro',map:textures?.grass??null,color:textures?.grass?0xb9c7a0:0x4f7a35,roughness:.95}),
+   kerb:wornKerb(),
+   grass:planterGrass(textures?.ground),
    concrete:new THREE.MeshStandardMaterial({name:'Concreto',map:textures?.concrete??null,color:0xc9c4b8,roughness:.9}),
    steel:new THREE.MeshStandardMaterial({name:'Portico_metal',color:0x2b3034,metalness:.5,roughness:.5}),
    pole:new THREE.MeshStandardMaterial({name:'Poste_clipe',vertexColors:true,roughness:.5}),
    paint:new THREE.MeshStandardMaterial({name:'Pintura_arena',transparent:true,depthWrite:false,roughness:.62,polygonOffset:true,polygonOffsetFactor:-3,polygonOffsetUnits:-3}),
    flag:new THREE.MeshStandardMaterial({name:'Bandeira_arena',color:0xe8702a,roughness:.7,side:THREE.DoubleSide}),
-   shrub:new THREE.MeshStandardMaterial({name:'Arbusto',color:0x3f5f2a,roughness:.95})
+   shrub:shrubMaterial()
   };
   this.cones=new THREE.InstancedMesh(coneGeometry(),this.materials.cone,MAX_CONES);this.cones.name='Cones';
   this.stacks=new THREE.InstancedMesh(stackGeometry(),this.materials.rubber,MAX_STACKS);this.stacks.name='Pilhas_pneus';
@@ -95,7 +115,7 @@ export class ArenaProps{
   layout.items.forEach((item,i)=>this.buildItem(item,i,add));
   for(const [key,list] of Object.entries(statics)){
    if(!list.length)continue;
-   const g=mergeGeometries(list.map(g=>{if(!g.attributes.color&&['kerb','pole'].includes(key)){const c=new Float32Array(g.attributes.position.count*3).fill(1);g.setAttribute('color',new THREE.BufferAttribute(c,3));}if(!g.attributes.uv){g.setAttribute('uv',new THREE.BufferAttribute(new Float32Array(g.attributes.position.count*2),2));}if(key!=='kerb'&&key!=='pole'&&g.attributes.color)g.deleteAttribute('color');return g;}));
+   const g=mergeGeometries(list.map(g=>{if(!g.attributes.color&&['kerb','pole'].includes(key)){const c=new Float32Array(g.attributes.position.count*3).fill(1);g.setAttribute('color',new THREE.BufferAttribute(c,3));}if(!g.attributes.uv){g.setAttribute('uv',new THREE.BufferAttribute(new Float32Array(g.attributes.position.count*2),2));}if(!['kerb','pole','shrub'].includes(key)&&g.attributes.color)g.deleteAttribute('color');return g;}));
    list.forEach(g=>g.dispose());
    const mesh=new THREE.Mesh(g,this.materials[key]);mesh.name='Arena_'+key;mesh.castShadow=key!=='grass'&&key!=='kerb';mesh.receiveShadow=true;this.static.add(mesh);
   }
@@ -130,7 +150,7 @@ export class ArenaProps{
    // In the middle a round concrete planter with a shrub and the arena's flag.
    add('concrete',at(new THREE.CylinderGeometry(ILHA.post,ILHA.post+.05,.5,24,1,true).translate(0,.25,0),x,y,0,FLOOR_Y+.03));
    add('concrete',at(new THREE.RingGeometry(ILHA.post-.12,ILHA.post,24).rotateX(-Math.PI/2).translate(0,.5,0),x,y,0,FLOOR_Y+.03));
-   add('shrub',at(new THREE.IcosahedronGeometry(.85,1).scale(1,.75,1).translate(0,.85,0),x,y,rand()*6,FLOOR_Y+.03));
+   add('shrub',at(shrubGeometry(i%3).scale(1.6,1.3,1.6).translate(0,.24,0),x,y,rand()*6,FLOOR_Y+.03));
    add('steel',at(new THREE.CylinderGeometry(.04,.05,5.5,8).translate(0,2.8,0),x+.5,y,0));
    add('flag',at(new THREE.PlaneGeometry(1.6,.9).translate(.85,4.9,0),x+.5,y,a+rand()));
   }else if(kind==='meia_lua'){

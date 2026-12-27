@@ -401,7 +401,7 @@ export function createMinhocaoStructures(data,{mobile=false,ground}={}){
  // Chunks per material and area (800 m cells): a draw call each, culled with the frustum.
  const chunks=new Map();
  function mesh(kind,x,y){const k=kind+':'+Math.floor(x/800)+','+Math.floor(y/800);let m=chunks.get(k);if(!m){m=new Mesher();m.kind=kind;m.key=k;chunks.set(k,m);}return m;}
- const lampPosts={double:[],single:[]},obstacles=[],clearings=[],tunnelLamps=new Mesher();
+ const lampPosts={double:[],single:[]},obstacles=[],clearings=[],trees=[],tunnelLamps=new Mesher();
  const proxy=(A,B,w,h,up,name)=>{const m=new Mesher();m.beam(A,B,w,h,up,[1,1,1]);const o=new THREE.Mesh(m.geometry());o.name=name;o.updateMatrixWorld(true);obstacles.push(o);};
  // A railing span on a parapet's top from a to b: the top rail, and the bars below it (alpha-tested texture).
  function railing(x,y,a,b,out,u0,u1){
@@ -842,7 +842,7 @@ export function createMinhocaoStructures(data,{mobile=false,ground}={}){
    const spots=[];
    for(const [tx,ty] of data.scenery?.trees?.items??[]){const b=bandAt(tx,ty);if(!b||b.e<1.8||b.e>b.o.reach[b.ix]-1.8)continue;if(spots.some(q=>Math.hypot(q.x-tx,q.y-ty)<4.5))continue;spots.push({x:tx,y:ty,o:b.o,ix:b.ix,e:b.e});}
    for(let k=3;k<covList.length-3;k+=9)for(const ix of [0,1]){const o=covList[k],r=o.reach[ix];if(r<5.5)continue;const e=r*(.4+.25*hash1(k*1.3+ix)),q=on(o.p,(ix?1:-1)*(o.din[ix]+TH+e));if(spots.some(s=>Math.hypot(s.x-q[0],s.y-q[1])<9))continue;spots.push({x:q[0],y:q[1],o,ix,e});}
-   const SOIL=tint('#3d2f22'),LEAF=['#3f5f2a','#4d6b2f','#36522a','#5a7036'];
+   const SOIL=tint('#3d2f22');
    for(const sp of spots){
     const o=sp.o,t=o.p.t,n=o.p.n,sd=sp.ix?1:-1,size=2.4+hash1(sp.x*.37)*.6,h=.5,base=over(sp.x,sp.y,o.plaza)-.02,m=mesh('concrete',sp.x,sp.y),s2=size/2,rim=.18;
     const P=(a,b,z)=>[sp.x+t[0]*a+n[0]*b,sp.y+t[1]*a+n[1]*b,z],ring=(r,z)=>[P(-r,-r,z),P(r,-r,z),P(r,r,z),P(-r,r,z)];
@@ -850,9 +850,8 @@ export function createMinhocaoStructures(data,{mobile=false,ground}={}){
     for(let j=0;j<4;j++){const j1=(j+1)%4,mid=[(outerT[j][0]+outerT[j1][0])/2-sp.x,(outerT[j][1]+outerT[j1][1])/2-sp.y,0];
      m.quad(outerB[j],outerB[j1],outerT[j1],outerT[j],C.coping,mid,info);m.quad(outerT[j],outerT[j1],innerT[j1],innerT[j],C.coping,Z,info);m.quad(innerT[j],innerT[j1],innerB[j1],innerB[j],C.wall,mul(mid,-1),info);}
     props.quad(innerB[0],innerB[1],innerB[2],innerB[3],SOIL,Z);
-    // A low mound of shrubs in it, whether a tree stands there or not.
-    const leaf=lin(pick(LEAF,frand())),rr=s2-rim-.15,top=[sp.x,sp.y,base+h-.12+.35+frand()*.35],segs=7;
-    for(let k=0;k<segs;k++){const a0=k/segs*TAU,a1=(k+1)/segs*TAU,q0=[sp.x+Math.cos(a0)*rr,sp.y+Math.sin(a0)*rr,base+h-.1],q1=[sp.x+Math.cos(a1)*rr,sp.y+Math.sin(a1)*rr,base+h-.1];props.tri(top,q0,q1,mul(leaf,.85+.3*frand()),Z);}
+    // Shrubs in it, whether a tree stands there or not: planted by main.js as the landscape's own (landscape.js plant).
+    const room=s2-rim,tall=.75+.5*frand();for(let k=0;k<8;k++)frand();trees.push({x:sp.x,y:sp.y,z:base+h-.2,height:tall,width:room*1.75,turn:sp.x*1.7,species:'arbusto',shrub:true,dry:.1*hash1(sp.y*.71)});
     plazaStats.planters++;
     // A bench on the side toward the tunnel's axis; someone sitting on some of them, a pair talking by others.
     const bd=-sd*(s2+.85),bx=sp.x+n[0]*bd,by=sp.y+n[1]*bd,bz=over(bx,by,o.plaza)-.02,B=(a,b,z)=>[bx+t[0]*a+n[0]*b,by+t[1]*a+n[1]*b,z];
@@ -989,5 +988,5 @@ export function createMinhocaoStructures(data,{mobile=false,ground}={}){
   piers:{...pierStats,skipped:pierStats.skipped.slice(0,40),skippedCount:pierStats.skipped.length},ramps:rampStats,tunnel:tunnelStats,
   crossings:[...crossings.values()].sort((a,b)=>a.street_s-b.street_s),driveSpace:drive,lampPosts:{double:lampPosts.double.length,single:lampPosts.single.length},lamps:lampMesh?tunnelLamps.triangles/12:0,clearings:clearings.length,cameraObstacles:obstacles.length,
   park:{...parkStats,length:+parkStats.length.toFixed(0),people:folk.park.length,movers:movers.filter(f=>f.group==='park').length},murals,props:props.triangles});
- return {root,obstacles,update,stats,clearings};
+ return {root,obstacles,update,stats,clearings,trees};
 }

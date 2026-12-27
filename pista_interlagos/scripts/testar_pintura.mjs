@@ -6,7 +6,7 @@ import fs from 'node:fs';
 import assert from 'node:assert/strict';
 import * as THREE from '../teste/node_modules/three/build/three.module.js';
 import {GRAPHICS_LEVELS,GRAPHICS_OPTIONS,GRAPHICS_PRESETS,REFLECTION_LEVELS} from '../teste/graphics-settings.js';
-import {finishClass,FINISH_PROFILES,COAT_FLOOR,coatRoughnessFor,finishMaterial,finishMesh,setCarFinish,setCarSamples,setCarEnvironment,carFinishInfo,paintOf,coatGain,COAT_IBL_LINE,LENS_COAT,LENS_RED,GLASS_LOOK,setCarProbe} from '../teste/car-finish.js';
+import {finishClass,FINISH_PROFILES,COAT_FLOOR,coatRoughnessFor,finishMaterial,finishMesh,setCarFinish,setCarSamples,setCarEnvironment,carFinishInfo,paintOf,coatGain,COAT_IBL_LINE,LENS_COAT,LENS_RED,GLASS_LOOK,setCarProbe,paintPigment} from '../teste/car-finish.js';
 import {teamPaint} from '../teste/immersive-visuals.js';
 import {WORLD_ENV} from '../teste/sky.js';
 
@@ -54,16 +54,16 @@ for(let i=1;i<profiles.length;i++){const a=profiles[i-1],b=profiles[i];
 for(const p of profiles){assert.ok(p.coat>=.95,'a full clear coat on every level');assert.ok(p.coatF0>=.04&&p.coatF0<=.07,'a clear coat, not chrome');assert.ok(p.coatEnv>=1&&p.coatEnv<=1.3);assert.ok(p.coatIBL>=.02&&p.coatIBL<=p.coatRoughness+.01,'the coat mirrors its map at least as sharp as its glint');}
 // Gloss black, not gunmetal (round 2: lift .9, gain 1.5-1.6 and a 7% coat turned the black 99's tail into a featureless
 // L 36-55 primer grey): a black panel mirrors its surroundings as a lacquer does, about 4 to 6% head-on, the dark
-// road and stands no more lifted than the bright sky (so the horizon line keeps its contrast). Baixo (sky map, no
-// film toe) a little more.
+// road and stands no more lifted than the bright sky (so the horizon line keeps its contrast). Baixo (the sky's
+// map, no capture of the circuit) a little more.
 for(const [k,p] of order.map((k,i)=>[k,profiles[i]])){
  const dark=p.coatF0*coatGain(p,.05),sky=p.coatF0*coatGain(p,1),limit=k==='ceu'?.085:.065;
  assert.ok(dark>=.04&&dark<=limit,`${k}: a black panel mirrors ${(dark*100).toFixed(1)}% of the road and shade (lacquer, not primer)`);
  assert.ok(dark/sky<=1.15,`${k}: the dark half of the reflection lifted only ${((dark/sky-1)*100).toFixed(0)}% over the sky's`);
 }
 assert.equal(FINISH_PROFILES.ultra.flake>0,true,'Ultra has the metallic flake');assert.equal(FINISH_PROFILES.alto.flake,0);
-// Without multisampling (Médio: antialias 0) the coat keeps a floor against sparkle on thin edges.
-assert.equal(GRAPHICS_PRESETS.medio.antialias,0);
+// Without multisampling (Médio: antialias 1, the last pass's smoothing) the coat keeps a floor against sparkle on thin edges.
+assert.ok(GRAPHICS_PRESETS.medio.antialias<2);
 for(const p of profiles){assert.ok(coatRoughnessFor(p,0)>=COAT_FLOOR[0]);assert.ok(coatRoughnessFor(p,4)>=.0525,'three.js never goes below .0525');assert.ok(coatRoughnessFor(p,0)>=coatRoughnessFor(p,2)&&coatRoughnessFor(p,2)>=coatRoughnessFor(p,4));}
 assert.ok(COAT_FLOOR[0]>=.08,'no multisampling: a coat floor a phone does not sparkle on');
 
@@ -104,9 +104,11 @@ assert.ok(shader.fragmentShader.includes('r=normalize(mix(hit,r,smoothstep(3.0,6
  setCarEnvironment(env256,'teste');assert.equal(u.carCoatEnv.value,FINISH_PROFILES.alto.coatEnv);
 }
 // The tail lamps' lens: its own clear coat (no gain, no lift: the paint's washed it amber in the sun), a deep red
-// reflector a fifth metal; the ring normals and the faint glow stay.
+// reflector a fifth metal; the ring normals and the faint glow stay. Its tone map (round 4: rings and prisms darker
+// than the lit middle, mean well under 1) brings the red down to the old lens's on average.
 const lens=finishMaterial(physical('Lanterna_vermelha',{color:0xff0000,emissive:0x000000})),lensShader=compile(lens);
-assert.equal(lens.userData.carFinish,'lens');assert.ok(lens.metalness<=.25&&lens.color.r<=.32&&lens.color.g<.01,'deep red, a little metal');assert.deepEqual(lens.color.toArray().map(v=>+v.toFixed(3)),LENS_RED.map(v=>+v.toFixed(3)));
+assert.equal(lens.userData.carFinish,'lens');assert.ok(lens.metalness<=.25&&lens.color.r<=.5&&lens.color.g<.01,'deep red, a little metal');assert.ok(lens.map&&lens.map===lens.emissiveMap,'the lens\'s tones');
+{const d=lens.map.image.data;let sum=0;for(let i=0;i<d.length;i+=4)sum+=(d[i]/255)**2.2;const mean=sum/(d.length/4);assert.ok(mean*lens.color.r<=.32,`the red on average as before: ${(mean*lens.color.r).toFixed(3)}`);};assert.deepEqual(lens.color.toArray().map(v=>+v.toFixed(3)),LENS_RED.map(v=>+v.toFixed(3)));
 assert.ok(lens.normalMap&&lens.emissive.r>0,'rings and glow kept');
 assert.ok(lensShader.uniforms.carCoatEnv!==shader.uniforms.carCoatEnv&&lensShader.uniforms.carCoatEnv.value===LENS_COAT.coatEnv&&lensShader.uniforms.carCoatLift.value===0,'the lens\'s own coat');
 // The windows from outside: a dark mirror (darker tint, a reflectance floor), the sun's glint a small point.
@@ -134,7 +136,10 @@ const lost=black.clone();assert.notEqual(lost.onBeforeCompile,black.onBeforeComp
 finishMaterial(lost);assert.equal(lost.onBeforeCompile,black.onBeforeCompile);assert.equal(lost.envMap,env256);
 // A team's paint (rivals, the player's car in another team's colours): the clone is finished, its colour the team's.
 const cache=new Map(),red=teamPaint(cache,{color:0xd8261f,stripe:0xffffff})(black);
-assert.notEqual(red,black);assert.equal(red.color.getHex(),0xd8261f);assert.equal(red.onBeforeCompile,black.onBeforeCompile);assert.equal(red.clearcoat,1);assert.equal(red.envMap,env256);
+assert.notEqual(red,black);{// (the team's hue, as bright as that hue's paint can be: paintPigment)
+ const screen=new THREE.Color(0xd8261f),k=red.color.r/screen.r;assert.ok(k<.8&&k>.4&&Math.abs(red.color.g/screen.g-k)<1e-6&&Math.abs(red.color.b/screen.b-k)<1e-6,'the team\'s hue');
+ const most=hex=>{const c=paintPigment(new THREE.Color(hex));return Math.max(c.r,c.g,c.b);};
+ assert.ok(most(0x0000ff)<.35&&most(0xff0000)<.45&&most(0xffd800)>.6&&most(0xffffff)>.8&&most(0x161718)===new THREE.Color(0x161718).b,'pigments: blue and red under yellow under white, the dark ones as they are');}assert.equal(red.onBeforeCompile,black.onBeforeCompile);assert.equal(red.clearcoat,1);assert.equal(red.envMap,env256);
 // #19's gold (race-roster.js finish) stays over the coat, whatever level comes next.
 const gold=teamPaint(new Map(),{color:0xc9a227,stripe:0x111111,finish:{metalness:.55,roughness:.3}})(black);
 assert.equal(gold.metalness,.55);assert.equal(gold.roughness,.3);assert.equal(gold.clearcoat,1);

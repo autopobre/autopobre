@@ -100,7 +100,7 @@ export class CarShadow{
   this.scene=new THREE.Scene();this.scene.matrixWorldAutoUpdate=false;
   this.scene.overrideMaterial=new THREE.MeshBasicMaterial({name:'Sombra_carros',colorWrite:false,side:THREE.DoubleSide});
   this.cameras=Array.from({length:SLOTS},()=>{const c=new THREE.OrthographicCamera(-1,1,1,-1,1,30);c.layers.set(CAR_SHADOW_LAYER);return c;});
-  this.config=null;this.target=null;this.columns=1;this.count=0;this.calls=0;this.casters=0;this.centre=new THREE.Vector3();this.small=new WeakMap();
+  this.config=null;this.target=null;this.columns=1;this.count=0;this.calls=0;this.casters=0;this.centre=new THREE.Vector3();this.small=new WeakMap();this.marked=new WeakMap();this.marks=this.frame=0;
   this.bias=new THREE.Matrix4().set(.5,0,0,.5,0,.5,0,.5,0,0,.5,.5,0,0,0,1);
   // With the map off the ground shaders still sample a shadow texture (D3D refuses an empty one):
   // one texel cleared to 'lit'.
@@ -112,6 +112,8 @@ export class CarShadow{
   const depth=target.depthTexture;depth.compareFunction=THREE.LessEqualCompare;depth.minFilter=depth.magFilter=THREE.LinearFilter;target.texture.generateMipmaps=false;
   return target;
  }
+ // A video context lost and back: the texel of the switched-off map must be cleared to 'lit' again.
+ restored(){this.idleCleared=false;}
  clearDepth(renderer,target){renderer.setRenderTarget(target);renderer.state.buffers.depth.setMask(true);renderer.clear(false,true,false);}
  // {size: tile pixels, reach: metres either side of the car, cars: tiles} or null (off).
  configure(config){
@@ -133,6 +135,10 @@ export class CarShadow{
  // see-through ones: stickers lying on a panel (their shadow is the panel's), lenses, smoked plastic
  // and cut-out nets (drawn solid here; the sun's map keeps their pattern, softly).
  mark(root){
+  // Every mesh of the car, looked at twice a second, or at once when the car comes in or swaps a part of it (a rival's
+  // model by distance): the walk was a fifth of a millisecond per car, every frame.
+  let key=root.children.length;for(let i=0;i<root.children.length;i++)if(root.children[i].visible)key=(key*31+i+1)|0;
+  const seen=this.marked.get(root);if(seen&&seen.key===key&&this.frame-seen.last<=1&&--seen.left>0){seen.last=this.frame;return seen.casters;}
   let casters=0;
   root.traverse(o=>{
    if(!o.isMesh)return;
@@ -141,11 +147,11 @@ export class CarShadow{
    const clear=Array.isArray(o.material)?o.material.every(seeThrough):seeThrough(o.material);
    if(o.castShadow&&!small&&!clear){o.layers.enable(CAR_SHADOW_LAYER);if(o.visible)casters++;}else o.layers.disable(CAR_SHADOW_LAYER);
   });
-  return casters;
+  this.marked.set(root,{key,casters,last:this.frame,left:24+this.marks++%12});return casters;
  }
  // Draws the tiles for these car roots (the followed car first); called before the frame's passes.
  update(renderer,roots){
-  this.calls=0;
+  this.calls=0;this.frame++;
   if(!this.idleCleared){const previous=renderer.getRenderTarget();this.clearDepth(renderer,this.idle);renderer.setRenderTarget(previous);this.idleCleared=true;}
   if(!this.config||!renderer.shadowMap.enabled||CAR_SHADOW_LOOK.off){this.count=uniforms.carShadowCount.value=0;return;}
   const {size,cars}=this.config,n=Math.min(roots.length,cars,SLOTS);
@@ -183,7 +189,7 @@ export class CarShadow{
   try{for(const root of roots)if(root)this.update(renderer,[root]);}finally{renderer.shadowMap.enabled=enabled;if(!config)this.configure(null);}
  }
  // Tuning: CAR_SHADOW_LOOK values, live.
- look(patch={}){Object.assign(CAR_SHADOW_LOOK,patch);this.small=new WeakMap();uniforms.carShadowSharpen.value.set(...CAR_SHADOW_LOOK.sharpen);uniforms.carShadowBias.value=CAR_SHADOW_LOOK.bias;if(this.config)this.configure(this.config);return {...CAR_SHADOW_LOOK};}
+ look(patch={}){Object.assign(CAR_SHADOW_LOOK,patch);this.small=new WeakMap();this.marked=new WeakMap();uniforms.carShadowSharpen.value.set(...CAR_SHADOW_LOOK.sharpen);uniforms.carShadowBias.value=CAR_SHADOW_LOOK.bias;if(this.config)this.configure(this.config);return {...CAR_SHADOW_LOOK};}
  info(){return {active:this.count>0,cars:this.count,size:this.target?[this.target.width,this.target.height]:null,tile:this.config?.size??0,reach:this.config?.reach??0,texelCm:this.config?+(200*this.config.reach/this.config.size).toFixed(2):0,casters:this.casters,drawCalls:this.calls};}
  dispose(){this.release();this.idle.depthTexture.dispose();this.idle.dispose();this.idleCleared=false;this.scene.overrideMaterial.dispose();}
 }

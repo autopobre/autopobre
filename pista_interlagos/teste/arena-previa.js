@@ -3,12 +3,14 @@
 import * as THREE from 'three';
 import {createSky,SUN_DIRECTION} from './sky.js';
 import {createTrackSurface} from './track-surface.js';
-import {loadTerrainTextures,createCrowd} from './landscape.js';
+import {loadTerrainTextures} from './landscape.js';
+import {createCrowd,loadCrowdTextures} from './crowd.js';
 import {createArenaData,floorEdge} from './drift-arena.js';
 import {createArenaStadium} from './drift-arena-stadium.js';
 import {weatherProfile} from './weather.js';
 import {lampPatch,updateRoadLamps} from './headlights.js';
 import {CarShadow} from './car-shadow.js';
+import './cinematic.js';
 
 const q=new URLSearchParams(location.search),vista=q.get('vista')||'canto',night=q.get('noite')==='1'||vista==='noite',mobile=q.get('mobile')==='1';
 // Cameras: position and target in plan (x east, y north, height), and the lens.
@@ -30,7 +32,7 @@ const view=VIEWS[vista]??VIEWS.canto;
 const W=+q.get('w')||1600,H=+q.get('h')||900;
 const canvas=document.getElementById('view');
 const renderer=new THREE.WebGLRenderer({canvas,antialias:true});renderer.setPixelRatio(1);renderer.setSize(W,H,false);
-renderer.shadowMap.enabled=true;renderer.shadowMap.type=THREE.PCFShadowMap;renderer.toneMapping=THREE.ACESFilmicToneMapping;renderer.toneMappingExposure=.78;
+renderer.shadowMap.enabled=true;renderer.shadowMap.type=THREE.PCFShadowMap;renderer.toneMapping=THREE.CustomToneMapping;   // cinematic.js filmCurve, as the game's Simples look
 const scene=new THREE.Scene(),camera=new THREE.PerspectiveCamera(view.fov,W/H,.3,6000);
 const sky=createSky(renderer,scene,{mobile});
 const fill=new THREE.HemisphereLight('#c4d8f2','#4c4a38',.45);scene.add(fill);
@@ -42,15 +44,16 @@ async function main(){
  const t0=performance.now();
  const data=createArenaData(),[roadSurface,textures]=await Promise.all([createTrackSurface(renderer,data),loadTerrainTextures(renderer)]);
  const stadium=await createArenaStadium({renderer,roadSurface,textures,mobile});scene.add(stadium.root);
- let fans=0;if(q.get('torcida')!=='0'){const crowd=createCrowd(stadium.crowdSteps,{mobile});scene.add(crowd.root);fans=crowd.count;}
+ let fans=0;if(q.get('torcida')!=='0'){const crowd=createCrowd(stadium.crowdSteps,{mobile,textures:await loadCrowdTextures(renderer)});scene.add(crowd.root);fans=crowd.count;}
  // A car-sized box for scale on the floor.
  const car=new THREE.Mesh(new THREE.BoxGeometry(4.6,1.35,1.8),new THREE.MeshStandardMaterial({color:0x9b1616,roughness:.35,metalness:.3}));car.position.set(-30,.72,12);car.rotation.y=.4;car.castShadow=true;scene.add(car);
  stadium.setScreens(q.get('tela')?q.get('tela').split('|'):['ARENA DE DRIFT','DRIFT 1.240','RECORDE 3.880']);
  const [px,py,ph]=view.pos,[tx,ty,th]=view.at;camera.position.set(px,ph,-py);if(view.up==='north')camera.up.set(0,0,-1);camera.lookAt(tx,th,-ty);camera.updateMatrixWorld();
+ const w=weatherProfile(night?'noite':'dia');sky.setWeather(w);sun.color.set(w.sun.color);sun.intensity=w.sun.intensity;sun.position.fromArray(w.sun.direction).normalize().multiplyScalar(320);
+ fill.color.set(w.fill.sky);fill.groundColor.set(w.fill.ground);fill.intensity=w.fill.intensity;scene.environmentIntensity=w.environment;renderer.toneMappingExposure=w.exposure;
+ scene.fog.color.setRGB(...w.fog.color);await sky.ready();
  if(night){
-  const w=weatherProfile('noite');sky.setWeather(w);sun.color.set(w.sun.color);sun.intensity=w.sun.intensity;sun.position.fromArray(w.sun.direction).normalize().multiplyScalar(320);
-  fill.color.set(w.fill.sky);fill.groundColor.set(w.fill.ground);fill.intensity=w.fill.intensity;scene.environmentIntensity=w.environment;renderer.toneMappingExposure=w.exposure;
-  scene.fog.color.setRGB(...w.fog.color);stadium.setLights(1);lampPatch(roadSurface.material);updateRoadLamps([],camera.position,24,1,stadium.lamps,8);
+  stadium.setLights(1);lampPatch(roadSurface.material);updateRoadLamps([],camera.position,24,1,stadium.lamps,8);
   // headlights.js tints every lamp with a negative edge (dir.w) red, floods included: here (preview only) the white ones
   // (positive strength) stay white, as the game would show them once that is fixed.
   if(q.get('tinta')!=='0'){const m=roadSurface.material,before=m.onBeforeCompile,key=m.customProgramCacheKey;m.onBeforeCompile=function(shader,r){before.call(this,shader,r);shader.fragmentShader=shader.fragmentShader.replace('tint=vec3(1.0,.04,.015);}','tint=lp.w>0.0?vec3(1.0,.96,.9):vec3(1.0,.04,.015);}');};m.customProgramCacheKey=function(){return key.call(this)+'|previa-branco';};m.needsUpdate=true;}

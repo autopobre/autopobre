@@ -445,13 +445,19 @@ class Crowd{
   const box=new THREE.Box3();for(const r of roots)box.expandByPoint(r.position);box.expandByScalar(2.6);mesh.boundingBox=box;mesh.boundingSphere=box.getBoundingSphere(new THREE.Sphere());
   this.centre=mesh.boundingSphere.center.clone();this.radius=mesh.boundingSphere.radius;this.due=0;this.tick=0;this.attached=false;
   // The mesh never moves; its bones only when this crowd is updated (hold): the rest of the time three.js need not
-  // recompute their matrices every frame (perf-probe.js freezeStatic freezes what holds it).
-  this.bones=bones;this.held=false;mesh.matrixAutoUpdate=false;
+  // walk them nor send their matrices to the video chip again (perf-probe.js freezeStatic freezes what holds it).
+  // The spots are out of sight for the renderer: nothing drawn hangs from them (the group is one skinned mesh), and its
+  // walk over the scene, once for every picture, shadow map, mirror and reflection face, visited all their bones too:
+  // 1600 of Interlagos's 3700 objects.
+  this.held=false;mesh.matrixAutoUpdate=false;for(const r of roots)r.visible=false;
+  let posed=true;const walk=mesh.updateMatrixWorld,send=mesh.skeleton.update;
+  mesh.updateMatrixWorld=force=>{if(!this.held||force||mesh.matrixWorldNeedsUpdate){posed=true;walk.call(mesh,force);}};
+  mesh.skeleton.update=()=>{if(posed){posed=false;send.call(mesh.skeleton);}};
   for(const f of this.folk){for(const [name,b] of Object.entries(f.props))b.scale.setScalar(f.always.includes(name)?1:1e-4);applyPose(f.rig,f.show);}
   LIVE.add(this);
  }
  // Bones still (on) while the crowd is not updated: they keep the matrices of their last pose.
- hold(on){if(this.held===on)return;this.held=on;for(const b of this.bones)b.matrixAutoUpdate=!on;}
+ hold(on){this.held=on;}
  // The nearest car within `range` of a spot, as seen from its heading (null if none, or behind).
  sight(f,range,cars,eye){
   if(!range||!cars.length)return null;AT.copy(f.spot.position).applyMatrix4(this.mesh.matrixWorld);let best=null,d2=range*range;
@@ -651,6 +657,13 @@ export function updatePeople(dt,camera,cars=[]){
   if(far>300||!shown(c.mesh)){c.due=0;c.hold(true);continue;}
   c.due+=dt;if(far>90&&(c.tick=(c.tick+1)%4)){c.hold(true);continue;}c.hold(false);c.update(c.due,CARS);c.due=0;
  }
+}
+// The people under these roots are gone for good (main.js clearCircuit): the lists above let go of them now, a face dressed
+// after its circuit left or a crew never yet in the scene too (one of them held the whole old race in memory).
+export function forgetPeople(roots){
+ const gone=new Set(roots),lost=o=>{for(;o;o=o.parent)if(gone.has(o))return true;return false;};
+ for(const root of FACES)if(lost(root))FACES.delete(root);for(const root of DRESSING)if(lost(root))DRESSING.delete(root);
+ for(const c of LIVE)if(lost(c.mesh))LIVE.delete(c);for(const a of ACTORS)if(lost(a.person))ACTORS.delete(a);
 }
 export {ARMS as IDLE_ARMS,GESTURES as IDLE_GESTURES,KINDS as IDLE_KINDS,applyPose,clonePose};
 // Test hook: how many idle crowds are live and what their people are doing.

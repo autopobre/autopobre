@@ -9,7 +9,7 @@ import os
 import sys
 from pathlib import Path
 from playwright.sync_api import sync_playwright
-from browser_config import GAME_URL, browser_executable, browser_args, open_menu, race_options, enter_track, wait_race_start, wait_js
+from browser_config import GAME_URL, browser_executable, browser_args, open_menu, race_options, enter_track, wait_race_start, wait_js, scene_hooks
 
 URL = os.environ.get('INTERLAGOS_URL', GAME_URL) + '?circuito=interlagos&intro=0'
 OUT = Path(sys.argv[1]).resolve() if len(sys.argv) > 1 else None
@@ -59,7 +59,7 @@ with sync_playwright() as p:
     enter_track(page, 'Piloto pessoas')
     wait_race_start(page)
     page.add_style_tag(content='body *{visibility:hidden!important} #view{visibility:visible!important}')
-    page.evaluate(HOOK)
+    scene_hooks(page); page.evaluate(HOOK)
     page.wait_for_timeout(500)
     crowds = page.evaluate(INFO)
     names = [c['name'] for c in crowds]

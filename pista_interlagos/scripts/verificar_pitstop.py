@@ -51,11 +51,11 @@ with sync_playwright() as p:
   interact=(lambda:page.click('#pitInteract')) if mobile else (lambda:page.keyboard.press('e'))
   enter_car=(lambda:page.click('#pitInteract')) if mobile else (lambda:page.keyboard.press('f'))
   interact();wait_js(page,'pit.coffee.menu');wait_js(page,"!document.querySelector('#pitPanel').hidden")
-  assert page.locator('[data-snack]').count()==3
+  assert page.locator('#pitPanel [data-snack]').count()==3
   wallet=page.evaluate('pit.wallet')
   # One snack per hand: the third waits until a hand is free.
-  for snack in ['cafe','pao']:page.click(f'[data-snack="{snack}"]')
-  assert page.evaluate("pit.coffee.held.map(h=>h.id).join()")=='cafe,pao' and page.is_disabled('[data-snack="doce"]')
+  for snack in ['cafe','pao']:page.click(f'#pitPanel [data-snack="{snack}"]')
+  assert page.evaluate("pit.coffee.held.map(h=>h.id).join()")=='cafe,pao' and page.is_disabled('#pitPanel [data-snack="doce"]')
   assert abs(page.evaluate('pit.wallet')-(wallet-10))<.001
   page.screenshot(path=str(ROOT/f'renders/pitstop_cafe_{mobile}.png'))
   assert page.evaluate("()=>{const b=document.querySelector('#pitCloseCafe').getBoundingClientRect();return b.right<=innerWidth&&b.left>=0&&b.bottom<=innerHeight}")
@@ -65,15 +65,16 @@ with sync_playwright() as p:
    page.click('#pitUse') if mobile else page.keyboard.press('e')
    wait_js(page,'pit.coffee.using');page.evaluate('advance(160)');assert not page.evaluate('pit.coffee.using')
   assert page.evaluate('pit.coffee.held.length')==0
-  interact();wait_js(page,'pit.coffee.menu');page.click('[data-snack="doce"]');assert abs(page.evaluate('pit.wallet')-(wallet-15))<.001
-  page.evaluate('advance(5000)');assert page.evaluate("['motor','freios','suspensao'].every(id=>pit.condition.quality[id]===1)")
+  interact();wait_js(page,'pit.coffee.menu');page.click('#pitPanel [data-snack="doce"]');assert abs(page.evaluate('pit.wallet')-(wallet-15))<.001
+  # The work goes on once each mechanic stands at his place, and he walks there with the frames drawn: on a busy PC they are few.
+  wait_js(page,"(()=>{advance(120);return ['motor','freios','suspensao'].every(id=>pit.condition.quality[id]===1);})()")
   assert page.evaluate('!pit.service.job&&pit.service.queue.length===0')
   page.click('#pitCloseCafe');page.evaluate('walkCar()');wait_js(page,"pit.interaction()==='car'");enter_car();wait_js(page,'!pit.opened&&!pit.coffee&&pit.driver.root.visible')
   assert page.evaluate('!pit.hero.visible')
   if mobile:assert page.is_visible('#touchSteering')
   # A zero budget still allows walking, but none of the paid snacks.
   page.evaluate('pit.departing=false;advance(100);pit.bank=0');wait_js(page,'pit.opened');page.click('#pitCoffee');page.evaluate('walkCafe()');interact();wait_js(page,'pit.coffee.menu')
-  assert page.locator('[data-snack]:disabled').count()==3
+  assert page.locator('#pitPanel [data-snack]:disabled').count()==3
   assert not page.evaluate("pit.buySnack('cafe')")
   page.click('#pitCloseCafe');page.evaluate('walkCar()');enter_car();wait_js(page,'!pit.opened')
   page.evaluate('pit.bank=450;pit.departing=false;advance(100);pit.mode.freeFuel=3');wait_js(page,'pit.opened');page.click('#pitFill2');assert page.evaluate('pit.service.job.id')=='fuel'

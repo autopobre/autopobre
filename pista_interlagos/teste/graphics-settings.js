@@ -47,7 +47,7 @@ export const GRAPHICS_OPTIONS=Object.freeze({
  dynamicResolution:{group:'imagem',label:'Resolução dinâmica',hint:'Baixa a densidade sozinha quando o FPS cai e volta quando sobra fôlego.',choices:[[false,'Desligada'],[true,'Ligada']]},
  fpsLimit:{group:'imagem',label:'Limite de FPS',hint:'Poupa energia. O navegador também depende da frequência configurada no monitor em uso.',choices:[[30,'30 FPS'],[60,'60 FPS'],[90,'90 FPS'],[120,'120 FPS'],[144,'144 FPS'],[160,'160 FPS'],[0,'Sem limite']]},
  targetFps:{group:'imagem',label:'Meta da resolução dinâmica',hint:'Automática acompanha o ritmo estimado da tela. Uma meta maior troca nitidez por fluidez; não aumenta os Hz do monitor.',choices:[[0,'Automática · tela'],[60,'60 FPS'],[90,'90 FPS'],[120,'120 FPS'],[144,'144 FPS'],[160,'160 FPS']]},
- antialias:{group:'imagem',label:'Antisserrilhado (MSAA)',hint:'Suaviza os degraus nas bordas. No visual Simples vale ao recarregar a página.',choices:[[0,'Desligado'],[2,'2×'],[4,'4×']]},
+ antialias:{group:'imagem',label:'Antisserrilhado',hint:'Suaviza os degraus nas bordas. Leve alisa a imagem pronta e quase não pesa; 2× e 4× (MSAA) desenham as bordas com mais amostras.',choices:[[0,'Desligado'],[1,'Leve'],[2,'2×'],[4,'4×']]},
  shadows:{group:'luz',label:'Sombras',hint:'Resolução e alcance das sombras do sol em volta do carro.',choices:[['off','Desligadas'],['baixa','Baixas'],['media','Médias'],['alta','Altas'],['ultra','Ultra']]},
  reflections:{group:'luz',label:'Reflexos dos carros',hint:'O que a pintura, os vidros e os cromados refletem. Pista grava arquibancadas e asfalto uma vez na largada; Dinâmicos redesenham a cena em volta do carro aos poucos e pesam mais.',choices:[['ceu','Só o céu'],['pista','Pista'],['dinamico','Dinâmicos'],['dinamico_hd','Dinâmicos HD']]},
  post:{group:'luz',label:'Visual de cinema',hint:'Neblina de São Paulo, cor de filme e ajuste de exposição. Simples desenha direto na tela.',choices:[['off','Simples'],['lite','Leve'],['full','Completo']]},
@@ -66,10 +66,12 @@ export const GRAPHICS_OPTIONS=Object.freeze({
 });
 export const GRAPHICS_GROUPS=Object.freeze([['imagem','Imagem'],['luz','Luz e efeitos'],['mundo','Mundo']]);
 
-// Médio is what phones always had and Alto what computers had, before this tab existed.
+// Médio is what phones always had and Alto what computers had, before this tab existed. Baixo and Médio aim at the screen's
+// own pixels and let the dynamic resolution find what the video chip can draw in time (a fixed .75 on Baixo blurred the
+// machines with room to spare); their edges are smoothed in the last pass (upscale.js), which costs next to nothing.
 export const GRAPHICS_PRESETS=Object.freeze({
- baixo:Object.freeze({resolution:.75,dynamicResolution:true,fpsLimit:60,targetFps:0,antialias:0,shadows:'off',reflections:'ceu',post:'off',ao:false,lens:false,motionBlur:false,materials:'baixo',cameraMotion:.35,actionFeedback:true,speedEffects:'leve',carDetail:'leve',scenery:'basico',viewDistance:'curta',water:'simples',mirrors:'baixa'}),
- medio:Object.freeze({resolution:1,dynamicResolution:true,fpsLimit:0,targetFps:0,antialias:0,shadows:'baixa',reflections:'pista',post:'lite',ao:false,lens:false,motionBlur:false,materials:'medio',cameraMotion:.35,actionFeedback:true,speedEffects:'media',carDetail:'medio',scenery:'leve',viewDistance:'media',water:'simples',mirrors:'media'}),
+ baixo:Object.freeze({resolution:1,dynamicResolution:true,fpsLimit:60,targetFps:0,antialias:1,shadows:'off',reflections:'ceu',post:'off',ao:false,lens:false,motionBlur:false,materials:'baixo',cameraMotion:.35,actionFeedback:true,speedEffects:'leve',carDetail:'leve',scenery:'basico',viewDistance:'curta',water:'simples',mirrors:'baixa'}),
+ medio:Object.freeze({resolution:1,dynamicResolution:true,fpsLimit:0,targetFps:0,antialias:1,shadows:'baixa',reflections:'pista',post:'lite',ao:false,lens:false,motionBlur:false,materials:'medio',cameraMotion:.35,actionFeedback:true,speedEffects:'media',carDetail:'medio',scenery:'leve',viewDistance:'media',water:'simples',mirrors:'media'}),
  alto:Object.freeze({resolution:1.5,dynamicResolution:true,fpsLimit:0,targetFps:0,antialias:4,shadows:'alta',reflections:'dinamico',post:'full',ao:true,lens:true,motionBlur:true,materials:'alto',cameraMotion:1,actionFeedback:true,speedEffects:'completa',carDetail:'alto',scenery:'completo',viewDistance:'longa',water:'simples',mirrors:'alta'}),
  ultra:Object.freeze({resolution:2,dynamicResolution:true,fpsLimit:0,targetFps:0,antialias:4,shadows:'ultra',reflections:'dinamico_hd',post:'full',ao:true,lens:true,motionBlur:true,materials:'ultra',cameraMotion:1,actionFeedback:true,speedEffects:'completa',carDetail:'maximo',scenery:'denso',viewDistance:'maxima',water:'realista',mirrors:'alta'})
 });
@@ -78,7 +80,11 @@ export const GRAPHICS_PRESETS=Object.freeze({
 // Sun shadows: map size in pixels, metres covered round the car and the PCF softness. car: the cars'
 // own crisp map (car-shadow.js), tile pixels and metres either side of a car, for the followed car
 // alone or with the nearest ones.
-export const SHADOW_LEVELS=Object.freeze({off:null,baixa:{size:1024,reach:55,radius:2},media:{size:2048,reach:70,radius:2},alta:{size:4096,reach:85,radius:2,car:{size:1024,reach:4.5,cars:1}},ultra:{size:8192,reach:120,radius:3,car:{size:1024,reach:4.5,cars:4}}});
+// still: what stands (trees, walls, stands, people) is drawn into a map of its own, again when its box has to move that
+// many metres and every few frames, not at each one (sun-light.js KeptShadow); the cars are drawn over a copy of it. Or
+// they are left out (thrown) and throw theirs worked out on the ground (contact-shadows.js casts), which costs next to
+// nothing: no shadow at all is drawn in most frames, and the map can be sharper than one redrawn whole each time.
+export const SHADOW_LEVELS=Object.freeze({off:null,baixa:{size:2048,reach:55,radius:2,still:6,thrown:true},media:{size:2048,reach:70,radius:2,still:6},alta:{size:4096,reach:85,radius:2,still:6,car:{size:1024,reach:4.5,cars:1}},ultra:{size:8192,reach:120,radius:3,still:8,car:{size:1024,reach:4.5,cars:4}}});
 // Fog from near to far (metres) and the camera's far plane; past 'far' everything is fog colour.
 export const VIEW_DISTANCES=Object.freeze({curta:{fog:[300,1600],far:1900},media:{fog:[420,2400],far:6500},longa:{fog:[520,3300],far:6500},maxima:{fog:[700,4600],far:9000}});
 // A circuit on a plateau's rim (Chapada dos Sonhos: far-terrain.js) looks over a valley out to 22 km: there the
@@ -185,21 +191,21 @@ export class DisplayCadence {
 }
 
 // How far dynamic resolution may lower the pixel density: Baixo, the cheap PCs' level, down to half (integrated video
-// is the limit there; a softer picture beats a stutter); phones .6, computers .7.
+// is the limit there; a softer picture beats a stutter); phones and Médio .6, a computer's Alto and Ultra .7.
 // (phones keep .6 on every level: Baixo's .5 on a phone's dense small screen read as a blur)
-export const resolutionFloor=(level,touch=false)=>touch?.6:level==='baixo'?.5:.7;
-// Dynamic resolution's pace (main.js adaptResolution): adaptivePixelRatio says which way, this says when. Every change
-// rebuilds the drawing buffer (and the film look's targets), a stall of 100-300 ms on integrated video: a picture that
-// went up and down with every stretch of the lap (9 changes a minute on a cheap notebook) stuttered more than it
-// gained. A step down waits for two slow windows in a row (one when far over: `far`), a step up for four quick ones
-// and `wait` seconds since the last change; an up that had to be taken back doubles that wait (up to a minute).
+export const resolutionFloor=(level,touch=false)=>touch?.6:level==='baixo'?.5:level==='medio'?.6:.7;
+// Dynamic resolution's pace (main.js adaptResolution): adaptivePixelRatio says which way and how far, this says when.
+// A change only resizes the scene's own targets (cinematic.js setDensity: the canvas stays, no frame is late for it), so it
+// follows the race closely: a step down after two slow windows of half a second (one when far over: `far`), a step up
+// after three quick ones and `wait` seconds since the last change. An up that had to be taken back doubles that wait (up
+// to most of a minute; two that stood halve it back), so a stretch that swings round the budget does not make the picture go to and fro.
 export class ResolutionPace {
- constructor({window=1.5,wait=8}={}){this.window=window;this.wait=wait;this.down=0;this.up=0;this.since=99;this.lastUp=false;}
+ constructor({window=.5,wait=3}={}){this.window=window;this.first=this.wait=wait;this.down=0;this.up=0;this.since=99;this.lastUp=false;}
  decide(current,next,{far=false}={}){
   this.since+=this.window;
   if(next<current){this.up=0;if(++this.down<2&&!far)return current;
-   if(this.lastUp&&this.since<this.wait*2)this.wait=Math.min(60,this.wait*2);this.down=0;this.since=0;this.lastUp=false;return next;}
-  if(next>current){this.down=0;if(++this.up<4||this.since<this.wait)return current;this.up=0;this.since=0;this.lastUp=true;return next;}
+   if(this.lastUp&&this.since<this.wait*2)this.wait=Math.min(48,this.wait*2);this.down=0;this.since=0;this.lastUp=false;return next;}
+  if(next>current){this.down=0;if(++this.up<3||this.since<this.wait)return current;if(this.lastUp)this.wait=Math.max(this.first,this.wait/2);this.up=0;this.since=0;this.lastUp=true;return next;}
   this.down=this.up=0;return current;
  }
 }
@@ -218,18 +224,18 @@ export class FrameWatch {
  }
 }
 
-// Hysteresis leaves time for textures/shaders to settle and avoids continuously rebuilding HDR
-// targets. A faster target trades pixels only; it never skips physics steps or overrides an FPS cap.
-export function adaptivePixelRatio(current,{min,max,frameSeconds,gpuSeconds=null,targetFps,tight=false}){
- const budget=1/Math.max(1,targetFps);
- // Frame time also includes CPU simulation and the browser's presentation wait. When the
- // asynchronous GPU timer exists, trade pixels against that work, not a CPU bottleneck.
- const timed=Number.isFinite(gpuSeconds)&&gpuSeconds>0,load=timed?gpuSeconds:frameSeconds;
- // tight (Baixo, main.js): the GPU's own time is a clean signal, 10% over the budget is a frame that misses the screen,
- // and a step up adds about 15% of pixels, so it waits for that much room (ResolutionPace keeps the changes few). The
- // GPU timer leaves out the picture's way to the screen: frames that miss the budget while the GPU takes most of it
- // (over 80%) step down too (an integrated video's 15.5 ms of 16.7 drew 54 FPS under a 60 cap). The other levels keep
- // their old give (22% over to step down, 6% under to step up): their picture changes less often.
- const missing=tight&&timed&&frameSeconds>budget*1.1&&gpuSeconds>budget*.8;
- return load>budget*(timed&&tight?1.1:1.22)||missing?Math.max(min,current-.1):load<budget*(timed?(tight?.85:.94):1.04)?Math.min(max,current+.05):current;
+// The density that would fit the frame's budget. A faster target trades pixels only; it never skips physics steps or
+// overrides an FPS cap. Where the asynchronous GPU timer exists its time is the measure (frame time also holds the
+// processor's work and the screen's wait: a processor's bottleneck is no reason to blur the picture), and as most of it
+// goes with the pixels drawn, the step is worked out from it: straight to about 85% of the budget, at most a quarter down
+// or an eighth up at once. The timer leaves out the picture's way to the screen: frames that miss the budget while the
+// chip takes most of it (over 80%) step down too (an integrated video's 15.5 ms of 16.7 drew 54 FPS under a 60 cap).
+// Between 76% and 96% of the budget nothing changes. Without the timer: a tenth down 15% late, a twentieth up on time.
+export function adaptivePixelRatio(current,{min,max,frameSeconds,gpuSeconds=null,targetFps}){
+ const budget=1/Math.max(1,targetFps),within=(v,a,b)=>Math.min(b,Math.max(a,v));
+ if(Number.isFinite(gpuSeconds)&&gpuSeconds>0){
+  if(gpuSeconds>budget*.96||frameSeconds>budget*1.1&&gpuSeconds>budget*.8)return Math.max(min,current*within(Math.sqrt(budget*.85/gpuSeconds),.75,.95));
+  return gpuSeconds<budget*.76?Math.min(max,current*within(Math.sqrt(budget*.86/gpuSeconds),1.05,1.12)):current;
+ }
+ return frameSeconds>budget*1.15?Math.max(min,current*.9):frameSeconds<budget*1.04?Math.min(max,current*1.05):current;
 }

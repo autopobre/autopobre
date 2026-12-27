@@ -55,7 +55,7 @@ export class DriftCar extends TestCar{
  // The rear wheels' surface speed's mass: the wheels and, through the gears and a closed clutch, the engine.
  wheelMass(ratio,engaged){const R=this.mechanics.tyre,n=ratio*R/2.653,s=this.setup;return (s.wheelInertia+s.engineInertia*n*n*engaged)/(R*R);}
  step(input,dt){
-  this.wallImpactSpeed=0;this.crashImpactSpeed=0;
+  this.wallImpactSpeed=0;this.crashImpactSpeed=0;this.blow.speed=0;
   if(!(Math.hypot(this.x-this.stepX,this.y-this.stepY)<.5))this.settle();
   const p=this.surface,m=this.mechanics,s=this.setup,condition=this.condition?.factors,pedal=clamp(input.throttle||0,0,1)*this.throttleMax;
   const c=Math.cos(this.heading),sn=Math.sin(this.heading),u=this.vx*c+this.vy*sn,lat=-this.vx*sn+this.vy*c,speed=Math.hypot(this.vx,this.vy);

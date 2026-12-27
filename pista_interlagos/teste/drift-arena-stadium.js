@@ -336,18 +336,19 @@ function groundMaterial(textures){
  const material=new THREE.MeshStandardMaterial({name:'Chao_estadio',roughness:.9});
  material.userData.terrain=true;
  material.onBeforeCompile=shader=>{
-  shader.uniforms.gGrass={value:textures.grass};shader.uniforms.gConcrete={value:textures.concrete};
+  shader.uniforms.gGround={value:textures.ground};shader.uniforms.gConcrete={value:textures.concrete};
   shader.vertexShader=shader.vertexShader.replace('#include <common>','#include <common>\nvarying vec3 vGW;').replace('#include <worldpos_vertex>','#include <worldpos_vertex>\nvGW=(modelMatrix*vec4(transformed,1.0)).xyz;');
   shader.fragmentShader=shader.fragmentShader.replace('#include <common>',`#include <common>
-varying vec3 vGW;uniform sampler2D gGrass,gConcrete;
+varying vec3 vGW;uniform sampler2DArray gGround;uniform sampler2D gConcrete;
 float gH(vec2 p){return fract(sin(dot(p,vec2(127.1,311.7)))*43758.5453);}
 float gN(vec2 p){vec2 i=floor(p),f=fract(p);f=f*f*(3.0-2.0*f);return mix(mix(gH(i),gH(i+vec2(1,0)),f.x),mix(gH(i+vec2(0,1)),gH(i+vec2(1,1)),f.x),f.y);}
 float gLine(float d,float w,float px){return (1.0-smoothstep(w*.5,w*.5+px,d))*clamp(w/max(px,1e-4),0.0,1.0);}`).replace('#include <map_fragment>',`
  vec2 gp=vec2(vGW.x,-vGW.z);vec2 gq=abs(gp)-vec2(${CX.toFixed(1)},${CY.toFixed(1)});float go=length(max(gq,0.0))+min(max(gq.x,gq.y),0.0)-${R.toFixed(1)};
  float gpx=length(fwidth(gp));
  float macro=gN(gp*.0045)*.6+gN(gp*.019)*.4;
- vec3 grassTex=mix(texture2D(gGrass,vGW.xz/5.0).rgb,texture2D(gGrass,vGW.xz/23.0+.37).rgb,.5);float grassL=dot(grassTex,vec3(.2126,.7152,.0722))/.237;
- vec3 grass=mix(vec3(.075,.13,.036),vec3(.11,.16,.05),macro)*mix(1.0,grassL,.7);
+ // The green grass of the circuits' ground (ground-textures.js, layer 2, its mean .18), at two sizes.
+ vec3 grassTex=mix(texture(gGround,vec3(vGW.xz/3.1,2.0)).rgb,texture(gGround,vec3(vGW.xz/19.0+.37,2.0)).rgb,.5);float grassL=dot(grassTex,vec3(.2126,.7152,.0722))/.18;
+ vec3 grass=mix(vec3(.066,.098,.033),vec3(.092,.12,.042),macro)*mix(1.0,grassL,.7);
  float dry=smoothstep(.55,.82,gN(gp*.012+3.0)*.7+gN(gp*.09)*.3);grass=mix(grass,vec3(.2,.17,.085)*mix(1.0,grassL,.6),dry*.45);
  vec3 conc=texture2D(gConcrete,vGW.xz/3.2).rgb*1.65*(.9+.16*gN(gp*.25));
  vec2 pv=abs(fract(gp/vec2(1.2,.6))-.5)*vec2(1.2,.6);conc*=1.0-max(gLine(pv.x,.012,gpx),gLine(pv.y,.012,gpx))*.35;
@@ -365,7 +366,7 @@ float gLine(float d,float w,float px){return (1.0-smoothstep(w*.5,w*.5+px,d))*cl
  groundColor=mix(groundColor,vec3(.55,.55,.52),kerb*.8);diffuseColor.rgb*=groundColor;
  float groundRough=wPlaza*.86+wPark*(.9-bayPaint*.1)+wRoad*.88+wGrass*.97;`).replace('#include <roughnessmap_fragment>','#include <roughnessmap_fragment>\nroughnessFactor=groundRough;');
  };
- material.customProgramCacheKey=()=>'arena-ground-v1';return material;
+ material.customProgramCacheKey=()=>'arena-ground-v2';return material;
 }
 
 // The membrane: white PTFE, a little light through it seen from below.
@@ -799,6 +800,7 @@ export async function createArenaStadium({renderer=null,roadSurface,textures,mob
   for(const [s,role,n] of spots)for(let i=0;i<n;i++)person(s+(i-(n-1)/2)*(1.1+r()*.6),1.3+r()*1.5,i===n-1&&n>2?'crew':role);
  }
 
+ const trees=[];
  // --- Outside: the ground ring out to 1.6 km, parked cars, trees, far buildings and hills.
  {
   const offs=[FACADE_O,29,31,33.2,36,42,50,62,78,98,120,146,152,158,175,210,260,340,460,640,900,1250,1650],ss=coarse,pos=[],idx=[],nor=[],N=ss.length;
@@ -831,29 +833,16 @@ export async function createArenaStadium({renderer=null,roadSurface,textures,mob
   inst.name='Carros_estacionamento';inst.receiveShadow=true;inst.computeBoundingSphere();root.add(inst);meshes.push(inst);
  }
  {
-  // Trees: leafy ones (three lumps of crown) and imperial palms; palms and trees in turn along the plaza's verge, trees along
-  // the ring road, clumps in the fields beyond. Each turned, sized and tinted its own way.
+  // Trees: leafy ones and royal palms, in turn along the plaza's verge, trees along the ring road, clumps in the fields
+  // beyond. Placed here, grown as the circuits' trees (drift-arena-scene.js arenaLandscape, tree-field.js).
   const r=rng(5051),leafy=[],palms=[],count=mobile?140:320;
   for(const [o,step,palmy] of [[35.1,mobile?16:10.5,true],[143.5,mobile?22:13,false]]){const total=lineLength(o),n=Math.round(total/step);
    for(let i=0;i<n;i++){const p=at(sOf((i+r()*.3)/n*total,o),o);if(Math.abs(p.y)<11&&Math.abs(p.x)>A)continue;(palmy&&i%2?palms:leafy).push([p.x,p.y,palmy&&i%2?9+r()*5:5+r()*4,r()]);}}
   for(let i=0,start=leafy.length+palms.length;i<count*4&&leafy.length+palms.length<start+count;i++){const a=r()*Math.PI*2,d=230+Math.pow(r(),1.6)*900,x=Math.cos(a)*d*1.25,y=Math.sin(a)*d;const o=floorEdge(x,y).d;if(o<168)continue;
    if(noise2(x/90,y/90)<.45)continue;(noise2(x/40+7,y/40)>.72?palms:leafy).push([x,y,noise2(x/40+7,y/40)>.72?9+r()*6:4+r()*7,r()]);}
-  const tg=new Mesher(),pg=new Mesher();
-  tg.cylinder([0,0,0],[0,1.7,0],.14,5,lin('#4a3a2a'),false);
-  const lump=(cx,cy,cz,rx,ry,rz,col)=>{const crown=new THREE.IcosahedronGeometry(1,0),cp=crown.attributes.position;for(let i=0;i<cp.count;i+=3){const v=[0,1,2].map(j=>[cp.getX(i+j)*rx+cx,cp.getY(i+j)*ry+cy,cp.getZ(i+j)*rz+cz]),n=unit(cross(sub(v[1],v[0]),sub(v[2],v[0])));tg.tri(tg.vertex(v[0],n,col),tg.vertex(v[1],n,col),tg.vertex(v[2],n,col));}crown.dispose();};
-  lump(0,2.5,0,1.25,1.0,1.2,lin('#3d5a2a'));lump(.65,2.15,.3,.85,.75,.85,lin('#46632e'));lump(-.5,2.9,-.35,.8,.7,.8,lin('#355025'));
-  // A 10 m palm: a grey trunk, a green sheath at its top, eleven fronds arching out and down.
-  pg.cylinder([0,0,0],[0,8.6,0],.2,6,lin('#8a8478'),false);pg.cylinder([0,8.6,0],[0,9.6,0],.24,6,lin('#4f6b32'),false);
-  for(let k=0;k<11;k++){const a=k/11*Math.PI*2+(k%2)*.2,d=[Math.cos(a),0,Math.sin(a)],w=mul(unit(cross(d,UP)),.28),base=[0,9.6,0],mid=add(base,add(mul(d,1.7),[0,.35,0])),tip=add(base,add(mul(d,3.2),[0,-.9-(k%3)*.3,0]));
-   const g=lin(k%3?'#3f6a2a':'#4d7a30');pg.quad([sub(base,mul(w,.3)),add(base,mul(w,.3)),add(mid,w),sub(mid,w)],unit(add(UP,mul(d,.3))),g);pg.quad([sub(mid,w),add(mid,w),add(tip,mul(w,.2)),sub(tip,mul(w,.2))],unit(add(UP,mul(d,.8))),g);}
-  const treeMaterial=new THREE.MeshStandardMaterial({name:'Arvores_fora',vertexColors:true,roughness:.9,side:THREE.DoubleSide});
-  for(const [mesher,list,name,palm] of [[tg,leafy,'Arvores_fora',false],[pg,palms,'Palmeiras_fora',true]]){
-   if(!list.length)continue;const geometry=mesher.geometry();geometry.deleteAttribute('uv');
-   const inst=new THREE.InstancedMesh(geometry,treeMaterial,list.length),m=new THREE.Matrix4(),q=new THREE.Quaternion(),c=new THREE.Color(),axis=new THREE.Vector3();
-   list.forEach(([x,y,h,k],i)=>{axis.set(hash(i,13)-.5,8,hash(i,14)-.5).normalize();q.setFromAxisAngle(new THREE.Vector3(0,1,0),k*6.28).premultiply(new THREE.Quaternion().setFromAxisAngle(axis.cross(new THREE.Vector3(0,1,0)).normalize(),(hash(i,15)-.5)*.12));
-    const w=palm?h/10*(.9+.2*hash(i,3)):h*(.42+.2*hash(i,3));m.compose(new THREE.Vector3(x,0,-y),q,palm?new THREE.Vector3(w,h/10,w):new THREE.Vector3(w,h/4,w*(.85+.3*hash(i,4))));inst.setMatrixAt(i,m);c.setRGB(.75+.4*hash(i,5),.85+.3*hash(i,6),.7+.3*hash(i,8));inst.setColorAt(i,c);});
-   inst.name=name;inst.receiveShadow=true;inst.castShadow=palm;inst.computeBoundingSphere();root.add(inst);meshes.push(inst);
-  }
+  leafy.forEach(([x,y,h,k],i)=>{const v=.85+.3*hash(i,5),ipe=hash(i,17)<.07;
+   trees.push({x,y,z:-.1,height:h*1.25,width:h*(.95+.4*hash(i,3)),turn:k*6.28,kind:'round',ipe,color:ipe?(hash(i,18)<.5?[.7,.36,.56]:[1,.7,.09]):[.087*v,.14*v,.046*v]});});
+  palms.forEach(([x,y,h,k],i)=>{const v=.85+.3*hash(i,6);trees.push({x,y,z:-.1,height:h*1.2,width:h*(.72+.16*hash(i,3)),turn:k*6.28,kind:'palm',species:'imperial',color:[.087*v,.14*v,.046*v]});});
  }
  {
   // Far buildings: low houses and sheds all round, the city's towers to the north-east.
@@ -953,7 +942,7 @@ export async function createArenaStadium({renderer=null,roadSurface,textures,mob
  root.traverse(o=>{if(!o.isMesh)return;const g=o.geometry,n=(g.index?g.index.count:g.attributes.position.count)/3*(o.isInstancedMesh?o.count:1);triangles+=n;if(o.visible!==false||o===glowMesh)draws++;});
  const stats={draws,triangles:Math.round(triangles),seats:seatCount,banners,boards,crowdSteps:crowdSteps.length,crowdMetres:Math.round(crowdSteps.reduce((s,st)=>s+Math.hypot(st.corners[1].x-st.corners[0].x,st.corners[1].z-st.corners[0].z),0)),
   lampHeads:headPos.length,lamps:lamps.length,tvSpots:tvSpots.length,vomitories:vomitories.length,aisles:aisles.length,obstacles:obstacles.length,perimeter:+PERIM.toFixed(2),mobile};
- return {root,obstacles,crowdSteps,lamps,tvSpots,stats,
+ return {root,obstacles,crowdSteps,lamps,tvSpots,stats,trees,
   setLights,
   setScreens(lines){return screen.draw(lines);},
   get level(){return level;},

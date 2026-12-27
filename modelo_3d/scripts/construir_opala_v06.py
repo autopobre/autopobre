@@ -5,8 +5,8 @@ Usage, from the project root (the output defaults to modelo_3d/v06_pecas_separad
  blender --background modelo_3d/v05_opala_real/opala99_seiva_danilo.blend --python-exit-code 2 --python modelo_3d/scripts/construir_opala_v06.py [-- out.blend]
 
 The interior comes from the game (pista_interlagos/teste/cockpit*.js): exportar_interior_jogo.py exports it to a GLB
-with headless Edge; that needs a Python with Playwright, found in OPALA_PLAYWRIGHT_PYTHON or the project's browser-check
-venv (%TEMP%\\pwv). Set OPALA_INTERIOR_GLB to reuse an exported GLB instead.
+with headless Edge; that needs a Python with Playwright, found in OPALA_PLAYWRIGHT_PYTHON or apps/venv_apps next to
+the project. Set OPALA_INTERIOR_GLB to reuse an exported GLB instead.
 Wheels, their pivots, track and wheelbase are not touched (physics.js depends on them).
 """
 import bpy,sys,time

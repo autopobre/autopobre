@@ -126,7 +126,7 @@ Para testar num PC só, sem servidor, abra duas janelas do mesmo navegador lado 
 
 Os carros dos humanos batem entre si e nos bots. Se o anfitrião der F5, ele volta como anfitrião, e os convidados mantêm os carros.
 
-Opções no endereço: `&carro=73` escolhe o carro do convidado, `&auto=1` liga o piloto automático daquela janela, `&fantasmas=1` (no anfitrião) faz os humanos passarem uns pelos outros, `&local=1` usa só as janelas deste navegador, `&servidor=local` usa o servidor das salas rodando neste PC (`wrangler dev`), e `&lag=150&perda=5` simulam 150 ms de atraso e 5% de mensagens perdidas. O código fica em `teste/multiplayer.js`, `teste/net-room.js`, `teste/net-link.js` e `teste/net-cars.js`. Os testes são `scripts/testar_multiplayer.mjs` (Node), `scripts/verificar_multiplayer.py [porta] [--servidor]` e `scripts/verificar_sala_secreta.py [porta]` (navegador).
+Opções no endereço: `&carro=73` escolhe o carro do convidado, `&auto=1` liga o piloto automático daquela janela, `&fantasmas=1` (no anfitrião) faz os humanos passarem uns pelos outros, `&local=1` usa só as janelas deste navegador, `&servidor=local` usa o servidor das salas rodando neste PC (`wrangler dev`), e `&lag=150&perda=5` simulam 150 ms de atraso e 5% de mensagens perdidas. O código fica em `teste/multiplayer.js`, `teste/net-room.js`, `teste/net-link.js` e `teste/net-cars.js`. Os testes são `scripts/testar_multiplayer.mjs` (Node), `scripts/verificar_multiplayer.py [porta] [--servidor]` e `scripts/verificar_sala_secreta.py [porta]` (navegador); `scripts/verificar_sala_amassados.py [porta] [pasta] [--servidor]` confere que a batida de um piloto amassa o carro dele nas outras janelas.
 
 ### Bancada de som (versão de teste)
 

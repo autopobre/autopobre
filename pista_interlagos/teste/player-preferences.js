@@ -24,6 +24,8 @@ export function normalizePreferences(value){
   circuit:circuitId(source.circuit),
   // Car damage and wear (power, brakes, grip) is an opt-in realism setting.
   damage:typeof source.damage==='boolean'?source.damage:false,
+  // The bodywork dents when it hits (car-dents.js): a look alone, on unless turned off.
+  dents:typeof source.dents==='boolean'?source.dents:true,
   // "Koyzinho Indestrutível": Koyzinho (#2) races as the ace, from the back of the grid. Opt-in.
   aceKoyzinho:typeof source.aceKoyzinho==='boolean'?source.aceKoyzinho:false,
   // Rivals' level (race-roster.js AI_LEVELS): 'facil' is the original field.

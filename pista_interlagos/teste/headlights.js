@@ -108,7 +108,7 @@ function beamCookie(angle){
 export const BEAM=Object.freeze({intensity:650,angle:.55,penumbra:.15,decay:2,distance:260,aim:30,drop:.25,color:'#eef2ff'});
 export class PlayerHeadlights{
  constructor(holder){
-  this.holder=holder;this.installed=false;this.lit=false;this.set='milha';this.strength=1;
+  this.holder=holder;this.installed=false;this.lit=false;this.set='milha';this.strength=1;this.sides=[1,1];
   this.lights=[-1,1].map(()=>{const light=new THREE.SpotLight(BEAM.color,0,BEAM.distance,BEAM.angle,BEAM.penumbra,BEAM.decay);light.name='Farol_do_jogador';light.castShadow=false;light.map=beamCookie(BEAM.angle);light.target.name='Mira_do_farol';return light;});
   this.place('milha');
  }
@@ -127,8 +127,10 @@ export class PlayerHeadlights{
  toggle(){return this.on(!this.lit);}
  // strength: the weather's (weather.js lamps): full at night, less at dusk and by day in the rain.
  setStrength(value){this.strength=value;this.update();}
- update(){for(const light of this.lights)light.intensity=this.installed&&this.lit?BEAM.intensity*this.strength:0;}
- info(){return {installed:this.installed,lit:this.lit,set:this.set,intensity:this.lights[0].intensity,position:this.lights.map(l=>l.position.toArray())};}
+ // What is left of each side's lamps after a crash, [left, right] from 0 to 1 (race-bodywork.js beams).
+ setSides(sides){if(sides[0]===this.sides[0]&&sides[1]===this.sides[1])return;this.sides=[...sides];this.update();}
+ update(){this.lights.forEach((light,i)=>{light.intensity=this.installed&&this.lit?BEAM.intensity*this.strength*this.sides[i]:0;});}
+ info(){return {installed:this.installed,lit:this.lit,set:this.set,intensity:this.lights[0].intensity,sides:[...this.sides],position:this.lights.map(l=>l.position.toArray())};}
 }
 
 // The rivals' lamps on the road: world positions with strength (w; negative: a red tail lamp) and the beam's axis
@@ -165,11 +167,19 @@ const lampLoop=`
   // night look), so the far road shows without flooding what stands up in the beam.
   // Capped (roadLampCap): what stands up in the beam close by (rails, a car's tail) is lit, not burnt white.
   // A tail lamp's glow (red: negative strength) stays a faint patch, an eighth of the white lamps' ceiling.
-  float facing=max(dot(geometryNormal,l),.004),light=min(abs(lp.w)*shape*pow(facing,.4)/(d2+.5),lp.w>0.0?roadLampCap:roadLampCap*.12);
+  // Lit from its back a face fades out instead of going black at once (kerb ridges, the ground's dips); upright blades
+  // of grass (LAMP_BLADES, verge-vegetation.js) catch a low lamp whichever way the ground under them leans.
+#ifdef LAMP_BLADES
+  float turned=max(dot(geometryNormal,l),-.9),facing=max(turned,.035),back=1.0;
+#else
+  float turned=dot(geometryNormal,l),facing=max(turned,.004),back=smoothstep(-.3,.0,turned);if(back<=0.0)continue;
+#endif
+  vec3 lampNormal=turned<facing?normalize(geometryNormal+l*(facing-turned)):geometryNormal;
+  float light=back*min(abs(lp.w)*shape*pow(facing,.4)/(d2+.5),lp.w>0.0?roadLampCap:roadLampCap*.12);
   if(lp.w>0.0){light=min(light,budget);budget-=light;if(light<=0.0)continue;}
   lampLight.direction=l;
   lampLight.color=tint*light/facing;
-  RE_Direct(lampLight,geometryPosition,geometryNormal,geometryViewDir,geometryClearcoatNormal,material,reflectedLight);
+  RE_Direct(lampLight,geometryPosition,lampNormal,geometryViewDir,geometryClearcoatNormal,material,reflectedLight);
  }
 }
 #endif`;
@@ -184,31 +194,35 @@ export function lampPatch(material){
 ${BEAM_GLSL}`)
    .replace('#include <lights_fragment_end>','#include <lights_fragment_end>'+lampLoop);
  };
- material.customProgramCacheKey=function(){return (key?key.call(this):'')+'|farois-v7';};
+ material.customProgramCacheKey=function(){return (key?key.call(this):'')+'|farois-v8';};
  material.needsUpdate=true;return material;
 }
 
-// Fills ROAD_LAMPS from the cars (each {obj, set, head, tail}: the car's root in the world, its LAMP_SETS key, the
-// strengths of its headlights and tail lamps) nearest the eye. Returns how many went in.
-const lampPos=new THREE.Vector3(),lampAxis=new THREE.Vector3();
+// Fills ROAD_LAMPS from the cars (each {obj, set, head, tail, sides}: the car's root in the world, its LAMP_SETS key, the
+// strengths of its headlights and tail lamps, what a crash left of its left and right headlamps) nearest the eye. Returns
+// how many went in.
+const lampPos=new THREE.Vector3(),lampAxis=new THREE.Vector3(),WHOLE_BEAM=[1,1];
 // head: a headlight's strength on the road (both of a car's beams as one, from the middle of its nose); tail: a tail
 // lamp's red glow on the road behind; tailEdge: the cosine of its spread; reach: metres from the eye.
 export const LAMP_BEAM=Object.freeze({head:16000,tail:.8,tailEdge:.15,reach:170});
-// floods: fixed lamps (floodlights.js {pos, dir, edge, strength}) that take up to floodSlots of the places first.
+// floods: fixed lamps (floodlights.js {pos, dir, edge, strength}) that take up to floodSlots of the places first, all but
+// one: the player's own headlights (own) always have a place. (Baixo lights the road with three lamps: near the masts
+// they took them all, and the player drove the night without a beam.)
 export function updateRoadLamps(cars,eye,limit=ROAD_LAMPS_MAX,strength=1,floods=[],floodSlots=8){
- const list=[],pos=ROAD_LAMPS.roadLampPos.value,dir=ROAD_LAMPS.roadLampDir.value;let f=0;
+ const list=[],pos=ROAD_LAMPS.roadLampPos.value,dir=ROAD_LAMPS.roadLampDir.value,kept=cars.some(c=>c.own&&c.head>0&&c.obj?.visible)?1:0;let f=0;
  if(floods.length&&floods[0].strength>0){
-  const near=floods.map(l=>({l,d:l.pos.distanceTo(eye)})).filter(x=>x.d<LAMP_BEAM.reach).sort((a,b)=>a.d-b.d).slice(0,Math.min(floodSlots,limit));
+  const near=floods.map(l=>({l,d:l.pos.distanceTo(eye)})).filter(x=>x.d<LAMP_BEAM.reach).sort((a,b)=>a.d-b.d).slice(0,Math.max(0,Math.min(floodSlots,limit-kept)));
   for(const {l} of near){pos[f].set(l.pos.x,l.pos.y,l.pos.z,l.strength);dir[f].set(l.dir.x,l.dir.y,l.dir.z,-l.edge);f++;}
  }
  for(const c of cars){
   if(!c.obj?.visible)continue;const d=lampPos.setFromMatrixPosition(c.obj.matrixWorld).distanceTo(eye);if(d>LAMP_BEAM.reach)continue;
-  if(c.head>0)list.push({c,d,head:true});if(c.tail>0)list.push({c,d:d+20,head:false});
+  if(c.head>0&&!(c.sides&&c.sides[0]+c.sides[1]<=0))list.push({c,d:c.own?-1:d,head:true});if(c.tail>0)list.push({c,d:d+20,head:false});
  }
  list.sort((a,b)=>a.d-b.d);const n=f+Math.min(list.length,limit-f,ROAD_LAMPS_MAX-f);
  for(let i=f;i<n;i++){
   const {c,head}=list[i-f],s=LAMP_SETS[c.set??'milha'],m=c.obj.matrixWorld;
-  if(head){lampPos.set(s.pairs[0][0]+.05,s.pairs[0][1],0).applyMatrix4(m);lampAxis.set(1,0,0).transformDirection(m);pos[i].set(lampPos.x,lampPos.y,lampPos.z,LAMP_BEAM.head*c.head*strength);dir[i].set(lampAxis.x,lampAxis.y,lampAxis.z,1);}
+  // (one side out: half the light, from the other)
+  if(head){const [a,b]=c.sides??WHOLE_BEAM;lampPos.set(s.pairs[0][0]+.05,s.pairs[0][1],a===b?0:(a*s.pairs[0][2]+b*s.pairs[1][2])/(a+b)).applyMatrix4(m);lampAxis.set(1,0,0).transformDirection(m);pos[i].set(lampPos.x,lampPos.y,lampPos.z,LAMP_BEAM.head*c.head*strength*(a+b)/2);dir[i].set(lampAxis.x,lampAxis.y,lampAxis.z,1);}
   else{lampPos.set(-2.2,.68,0).applyMatrix4(m);lampAxis.set(-1,-.25,0).normalize().transformDirection(m);pos[i].set(lampPos.x,lampPos.y,lampPos.z,-LAMP_BEAM.tail*c.tail);dir[i].set(lampAxis.x,lampAxis.y,lampAxis.z,-LAMP_BEAM.tailEdge);}
  }
  ROAD_LAMPS.roadLampCount.value=n;return n;

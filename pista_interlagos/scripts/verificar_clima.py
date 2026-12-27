@@ -116,7 +116,7 @@ with sync_playwright() as p:
     check('day_takes_the_lamps_away', not dry['lamps']['installed'] and not dry['glow'] and not dry['rivalGlow'] and dry['roadLamps'] == 0, dry)
     check('day_is_dry', not dry['falling']['visible'] and dry['wetness'] == 0 and dry['grip'] == 1 and dry['rivalGrip'] == 1, dry)
     check('day_parks_wipers_and_floodlights', not dry['wipers']['on'] and dry['floods']['level'] == 0, [dry['wipers'], dry['floods']])
-    check('day_light_as_before', dry['sun']['intensity'] == 7 and dry['exposure'] == .78 and dry['look']['adaptRange'] == [.72, 1.65], dry)
+    check('day_light_as_before', dry['sun']['intensity'] == 7.6 and dry['exposure'] == 1 and dry['look']['adaptRange'] == [.85, 1.6], dry)
     # Y and U on the track (10-15): the next time of day and rain, saved and mirrored in the selects; dry dusk is still
     # daylight, so no car lights up (the pit wall's floodlights still glow a little, as they did).
     def press(key):

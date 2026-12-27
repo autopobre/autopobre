@@ -1,13 +1,14 @@
 import assert from 'node:assert/strict';
 import * as THREE from '../teste/node_modules/three/build/three.module.js';
 import {SUN_DIRECTION,WORLD_FILL_SATURATION,SKY_REFLECTION,skyMirror} from '../teste/sky.js';
-import {SunPlacement,lightBasis,shadowLean,snapToTexels,SHADOW_LEAN,SHADOW_MARGIN} from '../teste/sun-light.js';
+import {SunPlacement,KeptShadow,lightBasis,shadowLean,snapToTexels,SHADOW_LEAN,SHADOW_MARGIN,SHADOW_FADE} from '../teste/sun-light.js';
 import {carShadowPatch,CAR_SHADOW_LAYER} from '../teste/car-shadow.js';
 import {SHADOW_LEVELS} from '../teste/graphics-settings.js';
-import {LOOK} from '../teste/cinematic.js';
+import {LOOK,FILM} from '../teste/cinematic.js';
 import {CAR_SHADOW_LOOK} from '../teste/car-shadow.js';
 import {CONTACT_PULL,CONTACT_LIFT,CONTACT_SHAPES} from '../teste/contact-shadows.js';
 import {FAR_PROFILE} from '../teste/immersive-visuals.js';
+import {CarReflections} from '../teste/car-reflections.js';
 import {readFileSync} from 'node:fs';
 
 // The light's frame is the one three builds for the shadow camera (lookAt from the sun, up +Y).
@@ -68,6 +69,35 @@ for(const [reach,expected] of [[55,Math.min(SHADOW_LEAN*55,55-SHADOW_MARGIN)],[8
  }
  assert.ok(moves>20,`the box followed the car (${moves} texel steps)`);
 }
+// Kept still (Médio's map, drawn once and kept): the box holds until its place would be `hold` metres off, says when it
+// moves, and the car stays well inside; a new direction or size places it at once.
+{
+ const reach=SHADOW_LEVELS.baixa.reach,size=SHADOW_LEVELS.baixa.size,hold=SHADOW_LEVELS.baixa.still,placement=new SunPlacement(SUN_DIRECTION),forward=new THREE.Vector3(.4,-.2,-.9),p=new THREE.Vector3(10,2,-30);let moves=0;
+ for(let i=0;i<600;i++){p.x+=.27;p.z-=.61;placement.place(p,forward,{reach,size,dt:1/60,hold});if(placement.moved)moves++;const o=placement.offset(p);assert.ok(Math.max(Math.abs(o.x),Math.abs(o.y))<=reach-SHADOW_MARGIN+hold+.2,`inside with room (${o.x}, ${o.y})`);}
+ assert.ok(moves>20&&moves<100,`600 frames at 40 m/s, ${moves} drawings`);
+ placement.place(p,forward,{reach,size,dt:1/60,hold});assert.ok(!placement.moved,'standing still: kept');
+ placement.setDirection(new THREE.Vector3(.3,.6,.2));placement.place(p,forward,{reach,size,dt:1,hold});assert.ok(placement.moved,'another light: placed afresh');
+ placement.place(p,forward,{reach,size:size*2,dt:1,hold});assert.ok(placement.moved,'another size: placed afresh');
+}
+// The map in two layers (KeptShadow), on a renderer that only writes down what it is asked: what stands still is drawn when
+// the box moved, without the cars; the cars each frame over a copy; nothing at all with no car to draw over it; and with it
+// off, everything, every frame, as three.js does.
+{
+ const light=new THREE.DirectionalLight(),other=new THREE.SpotLight(),scene=new THREE.Scene(),car=new THREE.Group(),log=[];car.name='car';scene.add(car);light.shadow.mapSize.set(64,64);let bound=null;
+ const gl={READ_FRAMEBUFFER:1,DEPTH_BUFFER_BIT:2,NEAREST:3,bindFramebuffer(){},blitFramebuffer(){log.push('copy');}};
+ const renderer={shadowMap:{enabled:true,autoUpdate:true,needsUpdate:false,render(lights,root){if(!this.autoUpdate&&!this.needsUpdate)return;for(const l of lights){bound=l.shadow.map;renderer.clear();log.push(`${l===light?'sun':'other'}:${root===scene?(car.visible?'all':'still'):root.children.map(o=>o.name)}`);}this.needsUpdate=false;}},clear(){log.push('clear');},getRenderTarget:()=>bound,getContext:()=>gl,properties:{get:t=>({__webglFramebuffer:t})}};
+ const first=renderer.shadowMap.render,kept=new KeptShadow(renderer,light),frame=(lights=[light])=>{log.length=0;renderer.shadowMap.render(lights,scene,null);return log.join(' ');};
+ assert.equal(frame(),'clear sun:all');kept.on=true;kept.roots=[car];kept.over.children=[car];
+ assert.equal(frame(),'clear sun:still copy sun:car');assert.ok(car.visible);const live=light.shadow.map;assert.equal(frame(),'copy sun:car','the kept map is not drawn again');assert.equal(light.shadow.map,live);
+ kept.stale=true;assert.equal(frame([light,other]),'clear sun:still copy sun:car clear other:all','the other lights whole, as ever');
+ kept.over.children=[];assert.equal(frame(),'','nothing moves over it: nothing drawn');assert.notEqual(light.shadow.map,live,'the kept map itself');
+ renderer.shadowMap.autoUpdate=false;kept.stale=true;assert.equal(frame(),'','held by a mirror or a probe');renderer.shadowMap.needsUpdate=true;assert.equal(frame(),'clear sun:still');renderer.shadowMap.autoUpdate=true;
+ assert.equal(light.shadow.map.depthTexture.compareFunction,THREE.LessEqualCompare);kept.on=false;assert.equal(frame(),'clear sun:all');kept.on=true;assert.equal(frame(),'clear sun:still','back: drawn afresh');
+ kept.dispose();assert.equal(light.shadow.map,null);assert.equal(frame(),'clear sun:still');
+ // The video context lost and back: three.js hands out another shadowMap, which must work as the first did.
+ assert.equal(frame(),'');const {render}=renderer.shadowMap;renderer.shadowMap={...renderer.shadowMap,render:first,needsUpdate:false};kept.attach();kept.over.children=[car];
+ assert.equal(frame(),'clear sun:still copy sun:car','the kept map drawn again, the cars over it');assert.notEqual(renderer.shadowMap.render,render);kept.attach();assert.equal(frame(),'clear sun:still copy sun:car','wrapped once');
+}
 // The lean eases: a sudden look round slides the box over a few frames; dt 1 places it at once.
 {
  const placement=new SunPlacement(SUN_DIRECTION),p=new THREE.Vector3();
@@ -91,31 +121,33 @@ assert.ok(shader.vertexShader.includes('vCarShadowWorld=')&&shader.fragmentShade
 assert.ok(shader.uniforms.carShadowMap&&shader.uniforms.carShadowMatrix.value.length===4,'uniforms shared');
 assert.ok(CAR_SHADOW_LAYER>0&&CAR_SHADOW_LAYER<32);
 
-// Shade keeps its skylight. The grade's contrast eases into black under mid grey (a cubic with the same
-// slope at the middle and LOOK.toe at black) where it used to clip everything under about 7% (a car's
-// shadow went pure black); the shader holds that curve and this copy checks its shape.
+// The film (cinematic.js filmCurve): one curve for the full look and, as three's CustomToneMapping, for the Simples one.
+// A copy checks its shape: a grey card in the sun near 150 of 255, white under the clip, the shade visible, black black.
 {
- const source=readFileSync(new URL('../teste/cinematic.js',import.meta.url),'utf8');
- assert.ok(source.includes('.5*t*(toe+t*(3.0-2.0*toe-contrast+t*(toe+contrast-2.0)))')&&source.includes('mix(.5*t*'),'the composite carries the toe');
- assert.ok(LOOK.toe>=1&&LOOK.toe<=1.6&&LOOK.contrast>1,'toe: a gentle lift at black, contrast kept');
- const c=LOOK.contrast,k=LOOK.toe,curve=x=>{const t=2*x;return x<.5?.5*t*(k+t*(3-2*k-c+t*(k+c-2))):(x-.5)*c+.5;},clip=x=>Math.min(1,Math.max(0,(x-.5)*c+.5));
- assert.ok(Math.abs(curve(.5-1e-6)-curve(.5+1e-6))<1e-5&&Math.abs((curve(.5)-curve(.5-1e-4))/1e-4-c)<1e-2,'continuous, same slope at the middle');
- assert.ok(curve(0)===0&&Math.abs(curve(1e-5)/1e-5-k)<1e-3,'black stays black, reached at the toe slope');
- for(let x=.005;x<.5;x+=.005)assert.ok(curve(x)>curve(x-.005)&&curve(x)>=clip(x)-1e-9&&curve(x)<=Math.min(k*x,.5)+1e-9,`under the middle: rising, never clipped, lifted no more than the toe (${x.toFixed(3)})`);
- // ...but not lifted into a milky floor (round 3: at toe 1.4 the frame's darkest twentieth sat at L 17-26).
- assert.ok(curve(.06)*255>=15&&clip(.06)===0,'a shade at 6% stays visible (was black)');
- assert.ok(k<=1.2&&curve(.03)*255<=9,'black reaches black: no milky floor');
+ const source=readFileSync(new URL('../teste/cinematic.js',import.meta.url),'utf8'),main=readFileSync(new URL('../teste/main.js',import.meta.url),'utf8');
+ assert.ok(source.includes(' color=filmCurve(color);')&&!source.includes('RRTAndODTFit'),'the composite uses the film curve');
+ assert.ok(THREE.ShaderChunk.tonemapping_pars_fragment.includes('return filmCurve( color*toneMappingExposure )'),'three\'s CustomToneMapping is the same curve (a three upgrade that renames it must fail here)');
+ assert.ok(main.includes('renderer.toneMapping=THREE.CustomToneMapping')&&!main.includes('ACESFilmic'),'the Simples look uses it');
+ const {a,b,c,d,blend}=FILM,film=x=>Math.min(1,x*(a*x+b)/(x*(c*x+d)+1)),srgb=x=>255*(x<=.0031308?x*12.92:1.055*x**(1/2.4)-.055),out=x=>srgb(film(x));
+ for(let x=.002,last=0;x<16;x*=1.05){const y=film(x);assert.ok(y>=last-1e-12&&y<=1,`rising, never over white (${x.toFixed(3)})`);last=y;}
+ assert.ok(film(0)===0&&out(.003)<8,'black reaches black: no milky floor');
+ assert.ok(out(.38)>142&&out(.38)<160,`18% grey in the sun: ${out(.38).toFixed(0)}`);
+ assert.ok(out(1.9)>236&&out(1.9)<250,`90% white in the sun: ${out(1.9).toFixed(0)}, short of the clip`);
+ assert.ok(out(.054)>30&&out(.054)<45,`a cast shadow on asphalt: ${out(.054).toFixed(0)}, dark but not black`);
+ assert.ok(blend>0&&blend<=.12,'a saturated light burns out toward white, colours keep theirs');
+ assert.ok(LOOK.contrast>=1&&LOOK.contrast<=1.2&&!('toe' in LOOK),'the contrast is the curve\'s');
+ assert.ok(LOOK.whiteBalance.every(v=>Math.abs(v-1)<.02),'a neutral day: grey asphalt, not brown');
  // The occlusion multiplies the sunlit picture too: its floor keeps the sky in the deepest shade.
  assert.ok(LOOK.aoFloor>=.25&&LOOK.aoFloor<=.5,'occlusion floor');
  // The shade's skylight near grey by day (the world's lighting map's sky desaturated in its bake: a car's shadow on
- // asphalt was 19,27,40, blue), the night's moonlit blue kept; the dome and the cars' map keep the sky's colours.
+ // asphalt was 19,27,40, blue), most of the night's moonlit blue kept; the dome and the cars' map keep the sky's colours.
  const sky=readFileSync(new URL('../teste/sky.js',import.meta.url),'utf8');
- assert.ok(WORLD_FILL_SATURATION.dia>=.3&&WORLD_FILL_SATURATION.dia<=.7&&WORLD_FILL_SATURATION.fim_de_tarde>=WORLD_FILL_SATURATION.dia&&WORLD_FILL_SATURATION.noite===1,'skylight saturation by time of day');
- assert.ok(sky.includes('if(environment>.5&&environment<1.5)color=mix(vec3(dot(color,vec3(.2126,.7152,.0722))),color,fill);'),'only the world\'s lighting map is desaturated');
+ assert.ok(WORLD_FILL_SATURATION.dia>=.3&&WORLD_FILL_SATURATION.dia<=.7&&WORLD_FILL_SATURATION.fim_de_tarde>=WORLD_FILL_SATURATION.dia&&WORLD_FILL_SATURATION.noite>WORLD_FILL_SATURATION.dia&&WORLD_FILL_SATURATION.noite<=1,'skylight saturation by time of day');
+ assert.ok(sky.includes('if(environment>.5&&environment<1.5)color=mix(vec3(luma(color)),color,fill)*fillGain;'),'only the world\'s lighting map is desaturated');
  // ...the shade's light only: the mirrors keep the sky's colour (a lake or Floripa's bay mirrored a grey sky, its zenith
  // .07,.22,.54 at .155,.215,.343). The lakes, the sea and the pits' glass wear SKY_REFLECTION's map: the same bake at
  // full saturation while the fill greys the world's (the world's own at night), at the scene's strength as before.
- assert.ok(sky.includes('if(fill<1){uniforms.fill.value=1;mirror=pmrem.fromScene(envScene,.025);uniforms.fill.value=fill;}')&&sky.includes('SKY_REFLECTION.texture=(mirror??world).texture;'),'a full-colour map for the mirrors');
+ assert.ok(sky.includes('if(fill<1||gain!==1){uniforms.fill.value=uniforms.fillGain.value=1;mirror=pmrem.fromScene(envScene,.025);uniforms.fill.value=fill;uniforms.fillGain.value=gain;}')&&sky.includes('SKY_REFLECTION.texture=(mirror??world).texture;'),'a full-colour map for the mirrors');
  const water=skyMirror(new THREE.MeshStandardMaterial({envMapIntensity:1.2})),map={isTexture:true};SKY_REFLECTION.texture=map;SKY_REFLECTION.scene={environmentIntensity:.7};
  assert.ok(water.envMap===map&&water.envMapIntensity===.7,'a mirror reads the full-colour map at the scene\'s strength');
  water.envMap=null;water.envMapIntensity=3;assert.ok(water.envMap===map&&water.envMapIntensity===.7,'and keeps them');
@@ -149,5 +181,26 @@ assert.ok(CONTACT_PULL>=(.065-CONTACT_LIFT)/Math.sin(17*Math.PI/180)&&CONTACT_PU
   assert.ok(shape.pull<=CONTACT_PULL,`${name}: no more pull than the kerb needs`);
  }
  assert.equal(CONTACT_SHAPES.opala.pull,CONTACT_PULL,'the Opala keeps the whole pull over a kerb');
+}
+// The sun's shadows thin out before the edge of their map, on every material: three.js's own sampling carries the fade, in
+// the soft (PCF) lookup the game uses, once, and the car and its neighbours stay well inside the part drawn in full.
+{
+ const chunk=THREE.ShaderChunk.shadowmap_pars_fragment,soft=chunk.slice(chunk.indexOf('float getShadow( sampler2DShadow'),chunk.indexOf('#elif defined( SHADOWMAP_TYPE_VSM )'));
+ assert.equal(chunk.split('fromCentre = ').length,2,'the fade went in, once');assert.ok(soft.includes(`smoothstep( ${SHADOW_FADE.toFixed(2)}, 1.0,`),'and in the soft lookup');
+ for(const [name,level] of Object.entries(SHADOW_LEVELS))if(level)assert.ok((1-SHADOW_LEAN)*level.reach>0&&SHADOW_LEAN+8/level.reach<SHADOW_FADE,`${name}: the car's own shadow is whole however far the box leans`);
+}
+// The reflection probe leaves specks out of its faces only: its prefilter draws little quads at the world's origin with no
+// camera of its own, and with the culling still on a car far from there lost its whole map (black paint, dark lamps).
+{
+ const quad=new THREE.Mesh(new THREE.PlaneGeometry(2,2)),frustum=new THREE.Frustum().setFromProjectionMatrix(new THREE.OrthographicCamera().projectionMatrix.clone().makeOrthographic(-9e3,9e3,9e3,-9e3,-9e3,9e3,THREE.WebGLCoordinateSystem)),seen=[],drawn=[];
+ quad.geometry.computeBoundingSphere();quad.updateMatrixWorld();
+ const renderer={getRenderTarget:()=>null,setRenderTarget(){},render:()=>drawn.push(frustum.intersectsObject(quad)),shadowMap:{enabled:false,autoUpdate:true},info:{render:{calls:0}}};
+ const probe=new CarReflections(renderer,{carEnvironment:null});probe.level={source:'probe',faces:6,far:250};probe.skyOnly=false;
+ probe.cube={height:256,texture:{}};probe.cubeCamera=new THREE.CubeCamera(.3,250,{});probe.cubeCamera.coordinateSystem=THREE.WebGLCoordinateSystem;probe.cubeCamera.updateCoordinateSystem();for(const c of probe.cubeCamera.children)c.updateProjectionMatrix?.();
+ probe.probeTarget={texture:{}};probe.probePmrem={fromCubemap:()=>seen.push(frustum.intersectsObject(quad))};
+ const scene=new THREE.Scene();probe.update(scene,new THREE.Vector3(900,5,-700));
+ assert.deepEqual(drawn,Array(6).fill(false),'a two-metre thing a kilometre off is a speck in the probe\'s faces');
+ assert.deepEqual(seen,[true],'the prefilter\'s own quads are drawn wherever the car is');
+ assert.ok(frustum.intersectsObject(quad),'and nothing is left out after the capture');
 }
 console.log('Luz: caixa de sombra inclinada para a vista e presa aos texels, carro sempre dentro; mapa nítido dos carros só no Alto/Ultra; sombra sem preto chapado, fantasmas suaves, contato sobre a zebra.');

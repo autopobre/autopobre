@@ -1,9 +1,11 @@
 """Optional browser discovery for local visual checks, with no workstation paths."""
 import os
+import re
 from pathlib import Path
 from time import monotonic
 
-GAME_URL = 'http://127.0.0.1:8799/pista_interlagos/teste/'
+# (INTERLAGOS_URL: another copy of the game, served on another port)
+GAME_URL = os.environ.get('INTERLAGOS_URL') or 'http://127.0.0.1:8799/pista_interlagos/teste/'
 
 # Pointer lock kept inside the page, with the browser's rules: a user gesture (or a page that let go
 # by exitPointerLock) locks, Escape unlocks and never reaches the page as a keydown.
@@ -20,6 +22,39 @@ PAGE_POINTER_LOCK = """(()=>{
  },configurable:true,writable:true});
  addEventListener('keydown',e=>{if(locked&&e.key==='Escape'){e.stopImmediatePropagation();e.preventDefault();release(false);}},true);
 })();"""
+
+
+# Edge 159 with a new profile tries a Windows sign-in with a wrong password a few seconds after it opens
+# (MicrosoftEdge/WebView2Feedback issues 5722 and 5794): ten browsers in ten minutes locked the account of the
+# person at this PC (26/12). The feature that asks for it stays off in every launch.
+SIGN_IN_FEATURE = 'AutofillAiWalletPrivatePasses'
+# What Playwright 1.64 turns off itself, for when its own list cannot be read.
+PLAYWRIGHT_OFF = ('AvoidUnnecessaryBeforeUnloadCheckSync,DestroyProfileOnBrowserClose,DialMediaRouteProvider,GlobalMediaControls,'
+                  'HttpsUpgrades,LensOverlay,MediaRouter,PaintHolding,ThirdPartyStoragePartitioning,BlockOriginHeaderModificationOnRedirect,'
+                  'AvoidCorsURLLoaderRestartOnRedirect,Translate,AutoDeElevate,OptimizationHints,NetworkTimeServiceQuerying,AimEnabled,'
+                  'msForceBrowserSignIn,msEdgeUpdateLaunchServicesPreferredVersion').split(',')
+
+
+def _features_off():
+    """The browser keeps only the last --disable-features: ours repeats Playwright's list and adds to it."""
+    names = PLAYWRIGHT_OFF
+    try:
+        import playwright
+        source = (Path(playwright.__file__).parent / 'driver/package/lib/coreBundle.js').read_text('utf-8')
+        names = re.findall(r'^\s*"(\w+)"', re.search(r'disabledFeatures = \[(.*?)\]\.filter', source, re.S)[1], re.M) or names
+    except (ImportError, OSError, TypeError):
+        pass
+    return [*names, SIGN_IN_FEATURE]
+
+
+def _no_sign_in(launch):
+    def quiet_launch(self, *args, **kwargs):
+        if self.name == 'chromium':
+            given, prefix = list(kwargs.get('args') or []), '--disable-features='
+            asked = [name for a in given if a.startswith(prefix) for name in a[len(prefix):].split(',')]
+            kwargs['args'] = [a for a in given if not a.startswith(prefix)] + [prefix + ','.join(dict.fromkeys(_features_off() + asked))]
+        return launch(self, *args, **kwargs)
+    return quiet_launch
 
 
 def _off_screen(launch):
@@ -45,6 +80,9 @@ try:
     from playwright.sync_api import Browser, BrowserType
 except ImportError:
     Browser = BrowserType = None
+if BrowserType:
+    BrowserType.launch = _no_sign_in(BrowserType.launch)
+    BrowserType.launch_persistent_context = _no_sign_in(BrowserType.launch_persistent_context)
 if BrowserType and not os.environ.get('INTERLAGOS_HEADED'):
     BrowserType.launch = _off_screen(BrowserType.launch)
     BrowserType.launch_persistent_context = _page_lock(_off_screen(BrowserType.launch_persistent_context))
@@ -196,6 +234,20 @@ def pause_race(page, tap=False):
         except TimeoutError:
             page.keyboard.press('Escape')
     wait_js(page, 'interlagos.state.paused')
+
+
+# The race's scene has hooks of its own (main.js, the enclosed stadium): one a check puts on THREE.Scene.prototype
+# would never be called. Its own then call the prototype's as well; found through the first mesh the race draws.
+SCENE_HOOKS = """async()=>{const THREE=await import('three'),proto=THREE.Object3D.prototype,none=proto.onBeforeRender;
+ return new Promise(done=>{proto.onBeforeRender=function(renderer,scene){
+  if(!scene?.isScene||!Object.hasOwn(scene,'onAfterRender'))return;proto.onBeforeRender=none;if(scene.checkHooks)return done(true);scene.checkHooks=true;
+  for(const hook of ['onBeforeRender','onAfterRender']){const own=scene[hook];scene[hook]=function(...a){THREE.Scene.prototype[hook].apply(this,a);own.apply(this,a);};}
+  done(true);};});}"""
+
+
+def scene_hooks(page):
+    """On the track, before a check hooks THREE.Scene.prototype's onBeforeRender or onAfterRender (once a page load)."""
+    page.evaluate(SCENE_HOOKS)
 
 
 def wait_race_start(page, timeout=30000):

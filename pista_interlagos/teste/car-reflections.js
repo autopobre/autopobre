@@ -2,6 +2,7 @@ import * as THREE from 'three';
 import {REFLECTION_LEVELS} from './graphics-settings.js';
 import {setCarEnvironment,setCarFinish,setCarSamples,setCarProbe,carEnvironment,carFinishInfo,paintOf,CAR_LIGHT_MAX} from './car-finish.js';
 import {compileInSlices} from './cinematic.js';
+import {smallPicture} from './perf-probe.js';
 // Where the cars' paint, glass and chrome get their surroundings (the Gráficos tab's "Reflexos dos
 // carros", REFLECTION_LEVELS): the sky's map for the cars (sky.js carEnvironment, with its horizon band), the circuit seen
 // once from the middle of the grid ('pista': grandstands, pit wall and asphalt, as the race starts),
@@ -13,7 +14,8 @@ const BAKE_DELAY=3;   // race frames before the grid's picture is taken: the tra
 // What a capture leaves out, by name among the scene's and the landscape's children: the crowd (some
 // 800 thousand triangles drawn whole in every cube face, a few coloured pixels in the reflection; the
 // stands stay), skid marks, the lake's splashes, falling leaves and the verge's grass tufts.
-const CAPTURE_SKIP=new Set(['Torcida','Marcas_de_derrapagem','Respingos_do_lago','Folhas_caindo','Vegetacao_das_margens','Chuva']);
+// (and the people standing about, the marshals' flags and the reflector studs: no more than a pixel or two there)
+const CAPTURE_SKIP=new Set(['Torcida','Marcas_de_derrapagem','Respingos_do_lago','Folhas_caindo','Vegetacao_das_margens','Chuva','Bandeiras_varetas_e_placas']),CAPTURE_PEOPLE=new Set(['Pessoas_paradas_boxes','Fiscais_e_cinegrafistas','Equipes_adversarias','Refletores_velocidade','Suportes_refletores']);
 // The sun's disc as a capture draws it, as the sky's own map for the cars keeps it (sky.js): whole, its 2-3° disc
 // mirrored in a window as a soft 90 px glow, a lamp inside the cabin in the backlit Goiânia lap (round-2 judges); the
 // sun's own glint on paint and glass comes from its light, a hard point.
@@ -51,7 +53,7 @@ export class CarReflections {
  }
  // The multisampling the picture is drawn with (the screen's own in the Simples look): the one the film
  // look's next frame uses, not the target it still holds (a level switch rebuilds that a frame later).
- samples(){const c=this.cinematic;if(!c)return 0;return c.level==='off'?(this.renderer.getContext().getContextAttributes()?.antialias?4:0):c.samples();}
+ samples(){return this.cinematic?.samples()??0;}
  // A Gráficos choice (REFLECTION_LEVELS key). True when programs change (other map size, flake, or a
  // capture newly asked for in the Simples look): main.js then precompiles instead of freezing a frame.
  setLevel(key){
@@ -103,7 +105,7 @@ export class CarReflections {
   const list=this.hidden;list.length=0;const set=(o,v)=>{if(o&&o.visible!==v){list.push(o,o.visible);o.visible=v;}};
   this.sky.setCaptureSun?.(CAPTURE_SUN);
   for(const o of hide)set(o,false);
-  for(const o of scene.children){if(CAPTURE_SKIP.has(o.name))set(o,false);else if(o.name==='Paisagem')for(const c of o.children)if(CAPTURE_SKIP.has(c.name))set(c,false);}
+  for(const o of scene.children){if(CAPTURE_SKIP.has(o.name))set(o,false);else for(const c of o.children)if((o.name==='Paisagem'?CAPTURE_SKIP:CAPTURE_PEOPLE).has(c.name))set(c,false);}
   // The rivals' headlight glare too (headlights.js): ten times white, blurred by the prefilter it greyed every paint.
   for(const r of rivals??[]){if(!r.visible)continue;const u=r.userData;set(u.nameLabel,false);set(u.headlights,false);
    // (the light copy too, car-lod.js: shown beside the distant model it drew the rival twice in the probe's faces)
@@ -148,9 +150,12 @@ export class CarReflections {
   // main view updates them right after): walking every tree chunk again per face cost a millisecond.
   const matrices=scene.matrixWorldAutoUpdate;scene.matrixWorldAutoUpdate=false;
   try{
-   for(let i=0;i<faces;i++){const f=FACE_ORDER[this.face];r.setRenderTarget(this.cube,f);r.render(scene,this.cubeCamera.children[f]);this.face=(this.face+1)%6;this.stats.faces++;this.stats.faceCalls=r.info.render.calls;
+   for(let i=0;i<faces;i++){const f=FACE_ORDER[this.face];const eye=this.cubeCamera.children[f];smallPicture(eye,this.cube.height,2.5);r.setRenderTarget(this.cube,f);r.render(scene,eye);
+    // (off before the prefilter: its own little quads stand at the world's origin, and seen from the car they were left out as
+    // specks, so the map came out empty and the cars black)
+    smallPicture();this.face=(this.face+1)%6;this.stats.faces++;this.stats.faceCalls=r.info.render.calls;
     if(this.face===0){this.probePmrem.fromCubemap(this.cube.texture,this.probeTarget);this.stats.updates++;}}
-  }finally{this.restore();scene.matrixWorldAutoUpdate=matrices;r.shadowMap.autoUpdate=shadows;r.setRenderTarget(previous);}
+  }finally{smallPicture();this.restore();scene.matrixWorldAutoUpdate=matrices;r.shadowMap.autoUpdate=shadows;r.setRenderTarget(previous);}
   this.stats.frames++;this.stats.lastFaces=faces;
  }
  // The bake and the probe draw into targets of their own: linear, no tone mapping. With the film look
@@ -162,6 +167,10 @@ export class CarReflections {
   const done=compileInSlices(r,scene,camera,()=>target).catch(err=>console.warn(err)).finally(()=>{target.dispose();if(this.pending===done)this.pending=null;});
   this.pending=done;return done;
  }
+ // Another sky over the same grid (a weather picked in the race, the sky's photograph just in): its picture is taken again.
+ retake(){if(this.bakeTarget&&this.level.source==='bake')this.bakeWanted=BAKE_DELAY;}
+ // A video context lost and back (main.js): the maps' texels went with it.
+ restored(){this.retake();this.fresh=true;}
  // clearCircuit: the grid's picture belongs to the circuit left; the cars go back to the sky's map.
  clearCircuit(){this.dropBake();if(this.level.source==='bake')this.bakeWanted=BAKE_DELAY;this.fresh=true;this.wear(this.environment(true));}
  // The maps no circuit clean-up may dispose (main.js clearCircuit's keep set).

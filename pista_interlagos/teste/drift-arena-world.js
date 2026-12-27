@@ -123,6 +123,7 @@ export class ArenaWorld{
  contact(car,hit,{bounce,scrape}){
   const r=[hit.rx,hit.ry,0],pv=pointVelocity(car,hit.rx,hit.ry),into=pv[0]*hit.nx+pv[1]*hit.ny;
   if(into<=0)return 0;
+  car.noteBlow?.(hit.rx,hit.ry,0,-hit.nx,-hit.ny,0,into,pv[1]*hit.nx-pv[0]*hit.ny,bounce===SOLID.bounce?'post':'wall');
   const j=(1+bounce)*into/car.inverseMass(r,hit.nx,hit.ny,0);
   car.impulse(r,-hit.nx*j,-hit.ny*j,0);
   // Friction along the face, at most what stops the sliding.

@@ -167,7 +167,7 @@ with sync_playwright() as p:
     page.tap('#settingsClose')
     enter_track(page, tap=True); wait_race_start(page); page.wait_for_timeout(2500)
     g = info(page)
-    check('phone_baixo_in_race', g['pixelRatio'] <= .75 and not g['shadow']['cast'] and g['cinematic'] is not None and g['debug']['corner'] == 'tc', {'r': g['pixelRatio'], 'corner': g['debug']['corner']})
+    check('phone_baixo_in_race', g['pixelRatio'] <= 1 and not g['shadow']['cast'] and g['cinematic'] is not None and g['debug']['corner'] == 'tc', {'r': g['pixelRatio'], 'corner': g['debug']['corner']})
     box = page.locator('div#debugOverlay').bounding_box()
     check('phone_overlay_inside_screen', box and box['x'] >= 0 and box['x'] + box['width'] <= 844 and box['y'] >= 0, box)
     page.screenshot(path=str(OUT / 'celular_baixo_telinha.png'))

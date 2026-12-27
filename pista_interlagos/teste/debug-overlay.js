@@ -20,8 +20,8 @@ export function frameStats(intervals,cpu=[]){
   cpu:cpu.length?round(cpu.reduce((a,b)=>a+b,0)/cpu.length,2):null,cpuP99:cpu.length?round(cpuSorted[Math.floor(cpu.length/100)],2):null,cpuWorst:cpu.length?round(cpuSorted[0]):null};
 }
 export class DebugOverlay {
- constructor({renderer,touch=false,lines=()=>[],target=()=>60,profile=()=>false}){
-  this.renderer=renderer;this.touch=touch;this.lines=lines;this.target=target;this.profile=profile;this.mode='off';this.frameGpuMs=null;
+ constructor({renderer,touch=false,lines=()=>[],target=()=>60,profile=()=>false,picture=()=>null}){
+  this.renderer=renderer;this.picture=picture;this.touch=touch;this.lines=lines;this.target=target;this.profile=profile;this.mode='off';this.frameGpuMs=null;
   this.times=new Float32Array(HISTORY);this.cpu=new Float32Array(HISTORY);this.cursor=0;this.count=0;
   this.window={frames:0,start:0,cpu:0,gpu:0,gpuFrames:0};this.shown={fps:0,ms:0,low:0,worst:0,cpu:0,gpu:null};
   this.last=0;this.started=0;this.refreshAt=0;this.graphAt=0;this.gpu=null;this.gpuLabel='';
@@ -66,7 +66,7 @@ export class DebugOverlay {
   const s=this.shown,r=this.renderer(),rows=[['1% low',`${number(Math.round(s.low))} FPS · pior ${number(s.worst,1)} ms`],['CPU',`${number(s.cpu,1)} ms por quadro`],['GPU',this.gpu?.ext?(s.gpu===null?'medindo…':`${number(s.gpu,1)} ms por quadro`):'sem cronômetro neste navegador']];
   if(r){
    const canvas=r.domElement,info=r.info;
-   rows.push(['Imagem',`${canvas.width}×${canvas.height} · ${number(r.getPixelRatio(),2)}×`],['Desenho',`${number(info.render.calls)} chamadas · ${number(info.render.triangles/1000,0)} mil triângulos`],['Na placa',`${info.memory.geometries} malhas · ${info.memory.textures} texturas · ${info.programs?.length??0} shaders`]);
+   rows.push(['Imagem',this.picture()??`${canvas.width}×${canvas.height} · ${number(r.getPixelRatio(),2)}×`],['Desenho',`${number(info.render.calls)} chamadas · ${number(info.render.triangles/1000,0)} mil triângulos`],['Na placa',`${info.memory.geometries} malhas · ${info.memory.textures} texturas · ${info.programs?.length??0} shaders`]);
    this.gpuLabel||=this.readGpuName(r);
   }
   const heap=performance.memory?.usedJSHeapSize;if(heap)rows.push(['Memória JS',`${number(heap/1048576)} MB`]);

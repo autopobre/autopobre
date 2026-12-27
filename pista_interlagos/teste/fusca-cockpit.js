@@ -3,6 +3,7 @@ import {autoMeterFace,canvasTexture} from './cockpit-materials.js';
 import {needleAngle} from './cockpit-instruments.js';
 import {clamp} from './physics.js';
 import {finishMaterial} from './car-finish.js';
+import {mirrorGlass} from './side-mirrors.js';
 
 // The player's Fusca, seen from the driver's seat (fusca.js FuscaBody): the dials the exporter made in its dash
 // (modelo_3d/scripts/fusca_cabine.py, with UVs) get their faces and live needles, the rear-view mirror's glass
@@ -58,7 +59,7 @@ export class FuscaCockpit {
   const make=(r)=>{this.own.push(r);return r;};
   // The rear-view mirror: the exporter's UVs already mirror the picture.
   this.mirrors=[];
-  for(const glass of found.Espelho_interno_fusca??[])this.mirrors.push(glass.material=make(new THREE.MeshBasicMaterial({name:'Espelho_interno_fusca_vivo',map:mirrorTexture,toneMapped:false})));
+  for(const glass of found.Espelho_interno_fusca??[])this.mirrors.push(glass.material=make(mirrorGlass(new THREE.MeshBasicMaterial({name:'Espelho_interno_fusca_vivo',map:mirrorTexture,toneMapped:false}))));
   this.mirror=(found.Espelho_interno_fusca??[]).length;
   const red=make(new THREE.MeshBasicMaterial({color:0xf2421c})),white=make(new THREE.MeshBasicMaterial({color:0xf2f0e6}));
   const dial=(name,texture,parts)=>{

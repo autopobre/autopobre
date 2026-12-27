@@ -355,7 +355,10 @@ class Presenter{
   this.mic=microphone();this.person.add(this.mic);this.grip=new THREE.Vector3();
   this.pose=clonePose(POSES.stand);this.time=0;this.shown=0;
   const depth=new THREE.MeshBasicMaterial({colorWrite:false,depthFunc:THREE.AlwaysDepth,transparent:true,depthWrite:true});
-  const meshes=[];this.root.traverse(o=>{if(o.isMesh)meshes.push(o);});
+  // His own copy of the fabric: the modelled Stevan's (person-model.js) is one material for everybody in his clothes, and
+  // what is changed below (see-through, no fog, the fill light) stayed on the pilot out of the car after a story.
+  const shared=this.person.getObjectByName('Corpo').material,own=shared.clone();own.onBeforeCompile=shared.onBeforeCompile;
+  const meshes=[];this.root.traverse(o=>{if(o.isMesh){if(o.material===shared)o.material=own;meshes.push(o);}});
   for(const o of meshes){
    const materials=Array.isArray(o.material)?o.material:[o.material];
    for(const m of materials){m.transparent=true;m.depthWrite=true;m.fog=false;}
@@ -604,6 +607,8 @@ export class TrackHistory{
   setTimeout(go,1500);
   if(context.renderer&&context.camera)context.renderer.compileAsync?.(this.presenter.root,context.camera,context.scene).catch(()=>{});
  }
+ // The circuit it was told over goes (main.js clearCircuit), and the presenter with it: the next story makes its own.
+ forget(){if(!this.active)this.ctx=this.presenter=this.paths=null;}
  stop(exit=true){
   if(!this.active)return;this.active=false;this.playing=false;this.narrator.cancel();
   for(const layer of Object.values(this.layers??{})){layer.mesh.removeFromParent();layer.mesh.geometry.dispose();layer.mesh.traverse(o=>{o.material?.map?.dispose();o.material?.dispose();});}for(const l of this.labelSprites?.values()??[])l.removeFromParent();

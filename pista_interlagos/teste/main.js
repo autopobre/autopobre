@@ -30,16 +30,19 @@ import {FuscaBody,prepareFusca,FUSCA_URL,FUSCA_SEAT,FUSCA_EYE,FUSCA_HOOD_EYE,FUS
 import {createTrackSurface,createGuardrails,createCurbs,createTrackBranding} from './track-surface.js';
 import {createCockpit} from './cockpit.js?v=20260927-omp-retrovisores';
 import {CarOpenings,OPENINGS,showOnly} from './car-openings.js';
-import {SideMirrors} from './side-mirrors.js';
+import {CarBatch} from './car-batch.js';
+import {RaceBodywork} from './race-bodywork.js';
+import {CAR_PARTS} from './car-condition.js';
+import {SideMirrors,MIRROR_CODED,mirrorGlass} from './side-mirrors.js';
 import {createBrakeLights,lampUVs,TAIL_LIGHTS} from './brake-lights.js';
-import {PlayerHeadlights,createHeadlights,lampSetFor,setGlare,lampPatch,updateRoadLamps,ROAD_LAMPS} from './headlights.js';
+import {PlayerHeadlights,createHeadlights,lampSetFor,setGlare,lampPatch,updateRoadLamps,ROAD_LAMPS,LAMP_SETS} from './headlights.js';
 import {SWITCH_TILT} from './cockpit-instruments.js';
 import {Rain,RAIN_DROPS} from './rain.js';
 import {prepareWipers,WindscreenRain,WIPER_PROFILES,wipersOf} from './windscreen-rain.js';
 import {createFloodlights,FLOOD} from './floodlights.js';
 import {CameraReturn,LookBack,turnHead,neckTwist,HEAD_YAW_COCKPIT,HEAD_YAW_HOOD} from './camera-return.js';
 import {CameraRig,CAMERA_FRAMES,FOLLOW_FRAMES,baseFov,speedFov as lensFov,easeLens,dolly,frameFor,topSpeed,vibration,carPoints,carScale} from './camera-rig.js';
-import {clearView} from './on-foot.js';
+import {clearView,forgetWalls} from './on-foot.js';
 import {createDriver} from './driver.js?v=20260923-controls';
 import {SkidMarks} from './skid-marks.js?v=20260923-capotagem';
 import {TyreSmoke} from './tyre-smoke.js?v=20261005-poeira-folhas';
@@ -62,16 +65,20 @@ import {CornerCallouts} from './corner-callouts.js';
 import {PlayerPreferences,CAMERA_MODES,LAPS,LINE_MODES} from './player-preferences.js';
 import {createSky,SUN_DIRECTION} from './sky.js';
 import {weatherProfile,weatherCaption,TIME_CHOICES,RAIN_CHOICES,RANDOM_WEATHER,drawWeather,chosenWeather,rainOdds,raceMonth,rainFor,EFFECT_LIGHT,STAND_LIGHTS,TIMES_OF_DAY,RAIN_LEVELS,nextTimeOfDay,nextRainLevel,weatherName} from './weather.js';
-import {createCinematic,SMEAR_CARS,compileInSlices} from './cinematic.js';
-import {SunPlacement} from './sun-light.js';import {CarShadow} from './car-shadow.js';import {steeringWheelAngle} from './driver-rig.js';
-import {createLandscape,loadTerrainTextures,buildTrackField,readOrtho,looseGround,terrainMaterial,structureMaterial,createCrowd,SKYLINE_FAR} from './landscape.js';
+import {createCinematic,SMEAR_CARS} from './cinematic.js';
+import {SunPlacement,KeptShadow} from './sun-light.js';import {CarShadow} from './car-shadow.js';import {steeringWheelAngle} from './driver-rig.js';
+import {loadTownTextures} from './town-buildings.js';
+import {createLandscape,loadTerrainTextures,buildTrackField,readOrtho,looseGround,terrainMaterial,structureMaterial,SKYLINE_FAR} from './landscape.js';
+import {retakePictures} from './tree-field.js';
+import {GroundLod} from './ground-lod.js';
+import {createCrowd,loadCrowdTextures} from './crowd.js';
 import {LakeContact} from './lake-contact.js';
 import {fitGround,applyGroundHeights,groundHeight} from './track-clearance.js';
 import {smoothVerges} from './track-verge.js';
 import {createGrandstands} from './interlagos-stands.js';
 import {createTrackside} from './trackside.js';
-import {createFlagField} from './trackside-flags.js';
-import {updatePeople,setPeopleReach,hitPeople,takePeopleEvents,tumbleInfo} from './pit-crew.js';
+import {createFlagField,dropFlagField} from './trackside-flags.js';
+import {updatePeople,setPeopleReach,hitPeople,takePeopleEvents,tumbleInfo,forgetPeople} from './pit-crew.js';
 import {TreeField} from './tree-contact.js';
 import {TvCamera} from './tv-camera.js';
 import {trackFall,FallView,fallInSight} from './cliff-fall.js';
@@ -83,17 +90,17 @@ import {createMinhocaoStructures} from './minhocao-structures.js';
 import {createMinhocaoLandmarks,hasMinhocaoLandmarks} from './minhocao-landmarks.js';
 import {createPampulhaEstadios,hasPampulhaEstadios} from './pampulha-estadios.js';
 import {createPampulhaIgrejinha,hasPampulhaIgrejinha} from './pampulha-igrejinha.js';
-import {createPampulhaFauna,hasPampulhaFauna} from './pampulha-fauna.js';
-import {createPampulhaGuanabara,hasPampulhaGuanabara} from './pampulha-guanabara.js';
+import {createPampulhaFauna,hasPampulhaFauna,pampulhaFauna} from './pampulha-fauna.js';
+import {createPampulhaGuanabara,hasPampulhaGuanabara,pampulhaGuanabara} from './pampulha-guanabara.js';
 import {createPampulhaNiemeyer,hasPampulhaNiemeyer} from './pampulha-niemeyer.js';
 import {createPampulhaOrla,hasPampulhaOrla} from './pampulha-orla.js';
 import {createPampulhaBarragem,hasPampulhaBarragem} from './pampulha-barragem.js';
 import {createPampulhaParques,hasPampulhaParques} from './pampulha-parques.js';
 import {createPampulhaPontes,hasPampulhaPontes} from './pampulha-pontes.js';
 import {createPampulhaFutebol,hasPampulhaFutebol} from './pampulha-futebol.js';
-import {createFlyingSaucer,hasFlyingSaucer} from './flying-saucer.js';
-import {createBranchScenery} from './branch-scenery.js';
-import {createClosedRoads,hasClosedRoads} from './closed-roads.js';
+import {createFlyingSaucer,hasFlyingSaucer,flyingSaucer} from './flying-saucer.js';
+import {createBranchScenery,branchScenery} from './branch-scenery.js';
+import {createClosedRoads,hasClosedRoads,closedRoads} from './closed-roads.js';
 import {hasBranches} from './branch-layout.js';
 import {createCityStreets} from './city-streets.js';
 import {createStreetClosures} from './street-closures.js';
@@ -113,7 +120,7 @@ import {HISTORIAS} from './historias.js';
 import {resolveGraphics,resolutionFloor,ResolutionPace,gpuTier,autoLevel,autoReason,lowerLevel,FrameWatch,FrameLimiter,DisplayCadence,adaptivePixelRatio,SHADOW_LEVELS,VIEW_DISTANCES,VALLEY_VIEW,SCENERY_LEVELS,MIRROR_SIZES,CAR_DETAIL,PEOPLE_REACH,GRAPHICS_LEVEL_NAMES,GRAPHICS_OPTIONS,DEBUG_OVERLAY_MODES,DEBUG_OVERLAY_CORNERS} from './graphics-settings.js';
 import {GraphicsPanel} from './graphics-panel.js';
 import {DebugOverlay} from './debug-overlay.js';
-import {PerfProbe,freezeStatic,splitByCells,cullBoxes,farMerge} from './perf-probe.js';
+import {PerfProbe,freezeStatic,splitByCells,cullBoxes,farMerge,smallPicture,sendAhead} from './perf-probe.js';
 import {RaceAction,ActionNotice} from './race-action.js';
 import {GhostRecorder,loadGhost,saveGhost} from './ghost-lap.js';
 import {GhostCar} from './ghost-car.js';
@@ -213,13 +220,14 @@ for(const box of layoutBoxes)box.onchange=()=>{
  selectCircuit(box.checked?box.dataset.variant:CIRCUITS[box.dataset.variant].variantOf);
 };
 let projectMap;
-// The circuit's stands crowd (landscape.js createCrowd): full in Modo Corrida, as full as the supporters' morale in Modo
+// The circuit's stands crowd (crowd.js createCrowd): full in Modo Corrida, as full as the supporters' morale in Modo
 // História (story-career.js standsFill: 15% at a career's start), checked every frame, changed only when it differs.
-let standsCrowd=null;
+let standsCrowd=null,crowdTextures=null;
 const fillStands=()=>standsCrowd?.fill(immersive?.active?standsFill(immersive.state.profile.career?.morale?.torcida??50):1);
 $('livery').value=preferences.values.livery;
 $('camera').value=preferences.values.camera;
 $('carDamage').checked=preferences.values.damage;
+$('carDents').checked=preferences.values.dents;
 $('classicMenus').checked=preferences.values.classicMenus;
 $('classicMenus').onchange=()=>{preferences.update({classicMenus:$('classicMenus').checked});document.documentElement.classList.toggle('menus-paddock',!preferences.values.classicMenus);updateMenuLabels();showRaceMode();carSelect.show();};
 // Damage and wear: Modo Corrida's setting; always on in Modo História, whose career counts on it (the team's
@@ -228,6 +236,7 @@ $('classicMenus').onchange=()=>{preferences.update({classicMenus:$('classicMenus
 const damageOn=()=>preferences.values.damage||!!immersive?.active;let damageApplied=null;
 function syncDamage(force=false){const want=damageOn();if(!pitstop||want===damageApplied&&!force)return;damageApplied=want;pitstop.setDamage(want);}
 $('carDamage').onchange=()=>{preferences.update({damage:$('carDamage').checked});syncDamage();};
+$('carDents').onchange=()=>{preferences.update({dents:$('carDents').checked});if(!preferences.values.dents)bodywork.reset();};
 // The grid list in the race settings; Koyzinho is marked while he races as the ace. Fácil shows the
 // standings pace, the harder levels the pilots' table.
 // The player's car is the 99 or, in Modo Corrida, the car screen's choice, whose driver then sits out
@@ -309,8 +318,17 @@ const device=(()=>{
 })();
 const saveDevice=()=>{try{localStorage.setItem(AUTO_KEY,JSON.stringify({renderer:device.renderer,drop:device.drop,goodRaces:device.goodRaces,ratios:device.ratios}));}catch{}};
 let graphics=resolveGraphics(preferences.values.graphics,{touch:touchDevice,device}),sceneryBuilt=null;
+// The canvas keeps the screen's own pixels, as many as the level's video can fill (CANVAS_PIXELS) and at most twice the
+// scene's density a side (a phone's dense screen); the race's picture is drawn at density.scene pixels a point of the
+// screen and cinematic.js enlarges it onto the canvas. Dynamic resolution changes only the picture: a new canvas size
+// stalled the frame for 100-300 ms on integrated video. The screens drawn straight on the canvas (the car and look
+// studios) and a selfie's shot change the canvas for as long as they show.
+const CANVAS_PIXELS=Object.freeze({baixo:2.4e6,medio:3.7e6,alto:8.3e6,ultra:8.3e6}),density={scene:1};
+function canvasRatio(level=null){return Math.min(devicePixelRatio,level?9:graphics.values.resolution*2,Math.sqrt(CANVAS_PIXELS[level??graphics.level]/Math.max(1,innerWidth*innerHeight)));}
+function setCanvas(ratio){if(Math.abs(renderer.getPixelRatio()-ratio)>.001){renderer.setPixelRatio(ratio);renderer.setSize(innerWidth,innerHeight,false);}}
+function setSceneRatio(ratio){density.scene=ratio;cinematic?.setDensity(ratio/renderer.getPixelRatio());}
 // Picking Automático again (from a level chosen by hand) forgets a step down a heavy race took: the player asks anew.
-const graphicsPanel=new GraphicsPanel({root:$('settings-graphics'),touch:touchDevice,device,graphics:preferences.values.graphics,onApply:()=>{$('settings').close();beginRace(true);},onChange:value=>{
+const graphicsPanel=new GraphicsPanel({root:$('settings-graphics'),touch:touchDevice,device,graphics:preferences.values.graphics,screen:level=>({width:innerWidth,height:innerHeight,ratio:canvasRatio(level),own:devicePixelRatio||1}),onApply:()=>{$('settings').close();beginRace(true);},onChange:value=>{
  if(value?.level==='auto'&&preferences.values.graphics?.level!=='auto'&&device.drop){device.drop=null;device.goodRaces=0;saveDevice();}
  preferences.update({graphics:value});applyGraphics();}});
 // The performance overlay (debug-overlay.js): the tab's two selects, and F3 cycles it.
@@ -321,7 +339,7 @@ const displayCadence=new DisplayCadence(),action=new RaceAction(),actionNotice=n
 // slot when the video has room (60 on a 75 Hz screen draws 75, frameCap.rate), but aiming at that slot pushed a weak
 // video's picture down to the floor for frames the player never asked for.
 const dynamicTarget=()=>{const cap=graphics.values.fpsLimit;return displayCadence.target(graphics.values.targetFps,cap&&displayCadence.measured?Math.min(cap,frameCap.slot(displayCadence.hz)):cap);};
-const debugOverlay=new DebugOverlay({renderer:()=>renderer,touch:touchDevice,lines:debugLines,target:()=>dynamicTarget(),profile:()=>!!renderer&&resolution.dynamic});
+const debugOverlay=new DebugOverlay({renderer:()=>renderer,touch:touchDevice,lines:debugLines,target:()=>dynamicTarget(),profile:()=>!!renderer&&resolution.dynamic,picture:()=>{const s=cinematic?.sceneSize(),up=cinematic?.stats.upscale;return s&&sessionStarted?`${s.x}×${s.y} · ${density.scene.toLocaleString('pt-BR',{maximumFractionDigits:2})}×${up&&s.x<renderer.domElement.width?` · ampliada para ${renderer.domElement.width}×${renderer.domElement.height}`:''}`:null;}});
 for(const [id,key,choices] of [['debugMode','debugOverlay',DEBUG_OVERLAY_MODES],['debugPlace','debugCorner',DEBUG_OVERLAY_CORNERS]]){const select=$(id);for(const [value,label] of choices)select.add(new Option(label,value));select.onchange=()=>setDebugOverlay({[key]:select.value});}
 function setDebugOverlay(patch){preferences.update(patch);const {debugOverlay:shown,debugCorner:corner}=preferences.values;$('debugMode').value=shown;$('debugPlace').value=corner;debugOverlay.setMode(shown);debugOverlay.setCorner(corner);}
 setDebugOverlay({});
@@ -395,6 +413,8 @@ let circuitExtras=[];
 let futebol=null;
 // The far pieces of the circuit-wide scenery drawn together (perf-probe.js farMerge), switched round the camera each frame.
 let farMerges=[];const FAR_MERGE_GAP=750;
+// The ground's far pieces in fewer triangles (ground-lod.js), built with the circuit.
+let groundLod=null;
 // The world round an enclosed bowl out of the pictures taken from inside it (an extra's encloses(camera): the Mineirão's
 // floor, pampulha-estadios.js), each render by its own camera (the picture, a mirror, each face of a reflection capture;
 // the sun's shadow map is drawn within the same render) and given back after it: true leaves out the circuit's still
@@ -414,8 +434,9 @@ const lookBackAllowed=()=>!arenaMode&&LOOK_BACK_VIEWS.includes(mode)&&ready&&!pa
 // Clear early-afternoon key light: a strong, barely warm sun against the open sky's fill, about 5:1 on
 // the ground like a sunny day (the fill was half that and a car's shadow went black), so shade under cars
 // and stands reads dark and crisp but keeps its skylight (eye adaptation keeps the exposure).
-const skyFill=new THREE.HemisphereLight('#c4d8f2','#4c4a38',.45);scene.add(skyFill);
-const sun=new THREE.DirectionalLight('#fff1e2',7);sun.castShadow=true;sun.shadow.mapSize.set(touchDevice?1024:4096,touchDevice?1024:4096);const shadowReach=touchDevice?55:85;Object.assign(sun.shadow.camera,{left:-shadowReach,right:shadowReach,top:shadowReach,bottom:-shadowReach,near:1,far:340});sun.shadow.bias=-.0004;sun.shadow.normalBias=.03;sun.shadow.radius=2;scene.add(sun,sun.target);
+// (weather.js has the numbers: applyWeather puts them here)
+const skyFill=new THREE.HemisphereLight('#cfdaea','#4b4945',.25);scene.add(skyFill);
+const sun=new THREE.DirectionalLight('#fffaf4',7.6);sun.castShadow=true;sun.shadow.mapSize.set(touchDevice?1024:4096,touchDevice?1024:4096);const shadowReach=touchDevice?55:85;Object.assign(sun.shadow.camera,{left:-shadowReach,right:shadowReach,top:shadowReach,bottom:-shadowReach,near:1,far:340});sun.shadow.bias=-.0004;sun.shadow.normalBias=.03;sun.shadow.radius=2;scene.add(sun,sun.target);
 const sunOffset=SUN_DIRECTION.clone().multiplyScalar(140);
 // The shadow box leans toward what the camera sees and moves in whole texels (sun-light.js); the
 // cars get a crisp map of their own on Alto and Ultra (car-shadow.js).
@@ -436,7 +457,26 @@ function weatherLine(){
  const drawn=weatherOverride?null:{time:preferences.values.timeOfDay===RANDOM_WEATHER,rain:preferences.values.rain===RANDOM_WEATHER};
  return weatherCaption(circuit.id==='interlagos'?'São Paulo · 16h40 · 27 °C · pista seca':circuit.weather??'Fim de tarde · 26 °C · pista seca',weather,drawn);
 }
-function placeSun(p,view=null,dt=1){const c=sunPlacement.place(p,view,{reach:sun.shadow.camera.right,size:sun.shadow.mapSize.x,dt});sun.target.position.copy(c);sun.position.copy(c).add(sunOffset);sun.target.updateMatrixWorld();}
+function placeSun(p,view=null,dt=1){const c=sunPlacement.place(p,view,{reach:sun.shadow.camera.right,size:sun.shadow.mapSize.x,dt,hold:stillSun.on?SHADOW_LEVELS[graphics.values.shadows]?.still??0:0});if(sunPlacement.moved&&keptSun)keptSun.stale=true;sun.target.position.copy(c);sun.position.copy(c).add(sunOffset);sun.target.updateMatrixWorld();}
+// What stands still in the sun's map kept from frame to frame (sun-light.js KeptShadow, graphics-settings.js SHADOW_LEVELS
+// still): drawn again when the box has moved on, or STILL_FRAMES after the last time (branches sway, people breathe).
+// What moves goes over a copy of it every frame: the cars and MOVERS (a city's traffic and people, the Arena's cones, the
+// football), the part that flew off a car, a room's tow trucks. On Médio the cars throw theirs on the ground instead
+// (thrown), but for the cockpit's view, where the roof's shadow over the dash is the map's. On foot, at the box and in
+// the staged moments everything is drawn every frame.
+const STILL_FRAMES=8,MOVERS=['Transito_cidade','Vida_gente','Arena_itens','Bola_gigante','Bola_bolinha'],stillSun={on:false,age:0,movers:null};let keptSun=null;
+function holdSun(){
+ const level=sun.castShadow?SHADOW_LEVELS[graphics.values.shadows]:null,{roots}=keptSun,over=keptSun.over.children;
+ const on=!!level?.still&&!stillSun.never&&ready&&!intro.active&&!trackHistory.active&&!walker?.active&&!pitstop?.opened&&!arenaMode?.editing&&(!immersive?.active||immersive.state.phase==='race'&&immersive.inCar),thrown=on&&!!level.thrown&&!isInside();
+ if(on!==stillSun.on){stillSun.on=keptSun.on=on;keptSun.stale=true;}
+ carContact.throwing(thrown||!level,thrown?sun.shadow:null);roots.length=over.length=0;if(!on)return;
+ const moves=(o,car)=>{if(!o?.visible||o.parent!==scene&&!o.parent?.visible)return;roots.push(o);if(!car||!thrown)over.push(o);};
+ moves(carRoot,true);for(const r of immersive?.visual?.rivals??[])moves(r,true);
+ if(!stillSun.movers){stillSun.movers=[];scene.traverse(o=>{if(MOVERS.includes(o.name))stillSun.movers.push(o);});}
+ for(const o of stillSun.movers)moves(o);moves(immersive?.visual?.debris);if(multiplayer)for(const t of multiplayer.trucks.values())moves(t.root);
+ // (the box moved: placeSun says so itself, or a second look at it before this one would forget it: R, the results sheet)
+ if(++stillSun.age>=STILL_FRAMES)keptSun.stale=true;if(keptSun.stale)stillSun.age=0;
+}
 // The followed car (the watched rival in the recon lap) first, then the nearest cars within 30 m of it;
 // none when the camera is far from it (TV camera, the pilot on foot away from the car).
 function carShadowRoots(){
@@ -474,9 +514,11 @@ function cabinVisibility(){
 // cast nothing it holds. Outside the cockpit view the driver and the cabin seen through the windows sit under the roof:
 // their shadow falls inside the shut body. In the cockpit they cast (the arms on the dash and the door, the cage).
 // wantShadow: what each mesh was made to cast, before this.
-const casterRadius=new WeakMap(),wantShadow=new WeakMap();
+const casterRadius=new WeakMap(),wantShadow=new WeakMap();let trimmed='',trimmedAt=0;
 function trimCasters(inside=mode==='cockpit'&&!gridPreview()&&!watchedRival()&&!intro.active){
  const shadow=SHADOW_LEVELS[graphics?.values.shadows];if(!shadow||!renderer)return;
+ // (looked over again when the view, the level or the car changes, else twice a second: it walks the whole car)
+ const key=`${inside}|${graphics.values.shadows}|${activeLivery}|${raceCar}|${fuscaBody.active}|${!!cockpit?.outsideBatch?.(false)}`,due=renderedFrame-trimmedAt;if(key===trimmed&&due>=0&&due<30)return;trimmed=key;trimmedAt=renderedFrame;
  const texel=2*shadow.reach/Math.min(shadow.size,renderer.capabilities.maxTextureSize),cabin=new Set([driver?.root,cockpit?.root,cockpit?.outsideBatch?.(false)].filter(Boolean));
  const trim=(o,inCabin)=>{
   if(cabin.has(o))inCabin=true;
@@ -489,6 +531,25 @@ function trimCasters(inside=mode==='cockpit'&&!gridPreview()&&!watchedRival()&&!
   for(const c of o.children)trim(c,inCabin);
  };
  carBody.updateMatrixWorld(true);trim(carBody,false);
+}
+// The player's car in few draws while it is seen from outside with everything shut (car-batch.js): built with the circuit,
+// again when what it wears changes (not more than once in two seconds: until then the live car is drawn).
+const carBatch=new CarBatch(carBody),BATCH_CELL=Object.freeze({leve:.03,medio:.014});let batchedAt=-1e9;
+function batchCar(){
+ const cabin=cockpit?.outsideBatch(false);if(!model||!driver||!cabin||fuscaBody.active||isInside()||!openings.shut())return false;
+ const cell=BATCH_CELL[graphics.values.carDetail]??0;
+ const parts={body:[model,carStructure],cabin,driver:driver.root,cell};
+ if(carBatch.stale(cell,parts)){const now=performance.now();if(now-batchedAt<2000)return false;batchedAt=now;carBatch.build(parts);lotBuilt=true;carShadow.marked.delete(carRoot);}
+ return true;
+}
+// The dents of a crash (race-bodywork.js), on the player's car and the rivals'. A few milliseconds a frame while there is
+// one to work in; all of them at once on a model just changed or a batch just built, whose frame was long already.
+const bodywork=new RaceBodywork({car:()=>car,carBody,carBatch,race:()=>immersive,enabled:()=>preferences.values.dents,player:()=>{const fusca=fuscaBody.active?fuscaBody.car:null;return {model,fusca,extras:[...fusca?[]:[carStructure,brakeLamps],playerGlow].filter(Boolean)};}}),DENT_BUDGET=3,MEND_POINTS=Object.fromEntries(CAR_PARTS.map(p=>[p.id,p.point]));let lotBuilt=false,dentedModel=null,warmedDents=false;
+function workBodywork(joined){const fresh=lotBuilt||dentedModel!==model;lotBuilt=false;dentedModel=model;bodywork.update(joined,fresh?40:DENT_BUDGET);}
+// Built ahead, under the menu or the load that brings another paint or look, as the outside cameras will want it, whatever
+// the camera the race starts in: built at the first of them in the race it held the page.
+function readyBatch(){
+ if(!model||!driver||!cockpit)return;const view=mode;mode='chase';cabinVisibility();driver.look(pilotLook());batchedAt=-1e9;batchCar();mode=view;cabinVisibility();
 }
 const suspension={roll:0,rollRate:0,pitch:0,pitchRate:0},bodyPivot=new THREE.Vector3(.3,.38,0),bodyTilt=new THREE.Quaternion(),bodyTiltInverse=new THREE.Quaternion(),bodyEuler=new THREE.Euler(),wheelOffset=new THREE.Vector3();
 function springTo(key,target,dt,frequency,damping){const rate=key+'Rate';suspension[rate]+=((target-suspension[key])*frequency*frequency-2*damping*frequency*suspension[rate])*dt;suspension[key]+=suspension[rate]*dt;}
@@ -647,12 +708,21 @@ function cycleDrivingLine(){
 $('drivingLine').value=preferences.values.drivingLine;
 $('drivingLine').onchange=()=>{preferences.update({drivingLine:$('drivingLine').value});lineHud();};
 lineHud();
+// The sky's photograph at half size (sky.js): Baixo and the phones.
+const skyLight=()=>touchDevice||graphics.level==='baixo';
+// The video context lost and back (a driver restarted, a phone short of memory): three.js sends the models and pictures
+// again by itself; what the game drew once and kept (the sky's lighting maps, the trees' pictures, the still sun map,
+// the colour table, the cars' reflections) went with it and is drawn again. (Its own listener came first: createSky and
+// the rest find the renderer whole.)
+function pictureBack(){keptSun.attach();carShadow.restored();sky.rebake();retakePictures();carReflections.useRaceMap();carReflections.restored();cinematic.restored();}
 function initializeRenderer(){
  if(renderer)return;
- // The screen's own antialiasing serves the Simples film look; it is fixed when the page loads.
+ // The canvas's own antialiasing serves the screens drawn straight on it (the car and look studios); it is fixed when
+ // the page loads. The race's is cinematic.js's.
  // Simples has no eye adaptation: its exposure is set for the strong sun (and no sun shadows on Baixo).
- renderer=new THREE.WebGLRenderer({canvas:$('view'),antialias:graphics.values.antialias>0});renderer.setPixelRatio(Math.min(devicePixelRatio,touchDevice?1:1.5));renderer.setSize(innerWidth,innerHeight,false);renderer.shadowMap.enabled=true;renderer.shadowMap.type=THREE.PCFShadowMap;renderer.toneMapping=THREE.ACESFilmicToneMapping;renderer.toneMappingExposure=.78;
- sky=createSky(renderer,scene,{mobile:SCENERY_LEVELS[graphics.values.scenery].mobile,detail:graphics.values.scenery});
+ renderer=new THREE.WebGLRenderer({canvas:$('view'),antialias:graphics.values.antialias>1});renderer.setPixelRatio(canvasRatio());renderer.setSize(innerWidth,innerHeight,false);renderer.shadowMap.enabled=true;renderer.shadowMap.type=THREE.PCFShadowMap;keptSun=new KeptShadow(renderer,sun);renderer.domElement.addEventListener('webglcontextrestored',pictureBack);renderer.toneMapping=THREE.CustomToneMapping;renderer.toneMappingExposure=1;   // cinematic.js filmCurve, as the full look
+ // The sky's photograph comes after the first pictures: the cars take the maps drawn from it, the grid's picture is taken again.
+ sky=createSky(renderer,scene,{mobile:skyLight(),detail:graphics.values.scenery,onPhoto:()=>{carReflections?.useRaceMap();carReflections?.retake();}});
  // Film look: linear HDR scene, then occlusion, haze, bloom, lens and grade (cinematic.js).
  cinematic=createCinematic(renderer,{mobile:touchDevice,level:cinematicLevel(),quality:graphics.level,features:cinematicFeatures()});cinematic.setSun(SUN_DIRECTION);
  carReflections=new CarReflections(renderer,sky,cinematic);
@@ -673,22 +743,23 @@ function initializeRenderer(){
 function applyViewDistance(){const view=(data?.scenery?.far?VALLEY_VIEW:VIEW_DISTANCES)[graphics.values.viewDistance],reach=weather.fog.reach;[scene.fog.near,scene.fog.far]=[view.fog[0]*Math.min(1,reach*1.15),view.fog[1]*reach];camera.far=SKYLINE_FAR.value=view.far;camera.updateProjectionMatrix();}
 function applyGraphics(){
  graphics=graphicsPanel.show(preferences.values.graphics);const g=graphics.values;
- resolution.max=Math.min(devicePixelRatio,g.resolution);resolution.min=Math.min(resolution.max,resolutionFloor(graphics.level,touchDevice));resolution.dynamic=g.dynamicResolution;frameCap.limit=g.fpsLimit;
+ resolution.max=Math.min(canvasRatio(),g.resolution);resolution.min=Math.min(resolution.max,resolutionFloor(graphics.level,touchDevice));resolution.dynamic=g.dynamicResolution;frameCap.limit=g.fpsLimit;
  if(!renderer)return;
  const materialQualityChanged=roadSurface&&roadSurface.stats.quality!==g.materials;
  const wasOff=cinematic.level==='off',hadShadows=sun.castShadow;
  // With dynamic resolution, where it settled last time on this level (device.ratios); the first race on integrated
- // video starts at the floor and climbs if there is room (from the top it took seconds of stutter to come down); else
- // the level's density. Phones never start at the floor (a phone's small screen shows a soft picture at once).
+ // video starts at 0.7 and finds its own in a second or two (from the top the first corner would stutter); else the
+ // level's density. Phones start there too (a phone's small screen shows a soft picture at once).
  const remembered=device.ratios[graphics.level],weak=!touchDevice&&(device.tier==='fraca'||device.tier==='software');
- const startRatio=g.dynamicResolution&&(remembered||weak)?Math.min(resolution.max,Math.max(resolution.min,remembered??resolution.min)):resolution.max;
- if(Math.abs(renderer.getPixelRatio()-startRatio)>.001){renderer.setPixelRatio(startRatio);renderer.setSize(innerWidth,innerHeight,false);}
+ const startRatio=g.dynamicResolution&&(remembered||weak)?Math.min(resolution.max,Math.max(resolution.min,remembered??.7)):resolution.max;
+ setCanvas(canvasRatio());setSceneRatio(startRatio);
  // Sun shadows: off, or a map of this size covering this much round the car (a new size is allocated at the next frame).
  const shadow=SHADOW_LEVELS[g.shadows];sun.castShadow=renderer.shadowMap.enabled=!!shadow;
  if(shadow){
-  const size=Math.min(shadow.size,renderer.capabilities.maxTextureSize);if(sun.shadow.mapSize.x!==size){sun.shadow.mapSize.set(size,size);sun.shadow.map?.dispose();sun.shadow.map=null;}
+  const size=Math.min(shadow.size,renderer.capabilities.maxTextureSize);if(sun.shadow.mapSize.x!==size){sun.shadow.mapSize.set(size,size);keptSun.dispose();}
   Object.assign(sun.shadow.camera,{left:-shadow.reach,right:shadow.reach,top:shadow.reach,bottom:-shadow.reach});sun.shadow.camera.updateProjectionMatrix();sun.shadow.radius=shadow.radius;
  }
+ else keptSun.dispose();
  // Alto/Ultra: the cars' crisp map (uniforms only: the ground shaders always carry the lookup).
  carShadow.configure(shadow?.car??null);trimCasters();
  cinematic.setLevel(cinematicLevel());cinematic.setQuality(graphics.level);cinematic.setFeatures(cinematicFeatures());
@@ -704,7 +775,7 @@ function applyGraphics(){
  // The cockpit mirror's picture; switched off it goes dark (the door mirrors hide).
  const mirror=MIRROR_SIZES[g.mirrors];
  if(mirror)cockpit.mirrorTarget.setSize(...mirror);else{renderer.setRenderTarget(cockpit.mirrorTarget);renderer.clear();renderer.setRenderTarget(null);}
- sky.setDetail(g.scenery);
+ sky.setDetail(g.scenery,!skyLight());
  landscape?.setRealisticWater(g.water==='realista');
  // Contact shadows by the sun shadows and AO in force, wheel blur by Sensação de velocidade; the tyres' lettering
  // goes with the track detail (off on Baixo), whose change already precompiles below.
@@ -733,17 +804,22 @@ function sceneryNotice(){
 // parallel instead, a slice at a time (cinematic.js compileInSlices), while the picture and the game
 // hold (frame), and the tab says so.
 let graphicsCompiling=null;
-// The Simples look (cinematic off) draws the picture with the screen's programs; the rear-view mirror's target takes the
-// linear ones (no tone mapping), a hundred or so: built inside the first frame of the cockpit view, they froze the page
-// for 9 s on a notebook's integrated video. They are built a slice at a time (cinematic.js compileInSlices) the first
-// time the mirror is wanted, the mirror (and the door mirrors) left out meanwhile; the film look's programs are the
-// mirror's already. mirrorPrograms: null (to build for the programs in use), a Promise (building), true (built).
-let mirrorPrograms=null;const MIRROR_FAR=2200;
+// The rear camera's picture is drawn by the very programs of the main one. The film look's are linear, as any target's; the
+// Simples look (cinematic off) draws with the screen's, tone and colour code included, and so must its mirror
+// (isXRRenderTarget, three.js's word for a target treated as the screen: cinematic.js setStage). With linear programs of
+// its own the mirror doubled Baixo's: seventy more, built in the first seconds of the race, which froze a notebook's
+// integrated video for up to 2 s. The glasses read the light back out of it (side-mirrors.js MIRROR_CODED).
+const MIRROR_FAR=2200;
+function mirrorPicture(){
+ const as=cinematic.level==='off',t=cockpit.mirrorTarget;if(!!t.isXRRenderTarget===as)return t;
+ t.dispose();t.isXRRenderTarget=as;t.texture.colorSpace=as?THREE.SRGBColorSpace:THREE.NoColorSpace;t.texture.internalFormat=as?'RGBA8':null;lidMirror?.dispose();lidMirror=null;MIRROR_CODED.value=as?1:0;return t;
+}
 // The rear-view mirror on screen for the outside views 1 to 4 (Perseguição, próxima, distante, Capô; user, 10-24): the
 // cockpit mirror's picture (the same target, the Gráficos tab's Retrovisores: Desligados turns it off too), drawn small at
 // the top middle over the finished frame (its own tone mapping: no film effects on it, never in the reflections). It
-// sees HUD_MIRROR.far metres back and, on the lighter levels, is redrawn every `every` frames.
-const HUD_MIRROR_MODES=new Set(['chase','close','far','hood']),HUD_MIRROR=Object.freeze({far:600,width:[180,.22,380],top:10,every:{baixo:3,medio:2,alto:1,ultra:1}});
+// sees HUD_MIRROR.far metres back and, on the lighter levels, is redrawn every `every` frames (and on the first one it
+// shows on: its target still held the picture of another moment).
+const HUD_MIRROR_MODES=new Set(['chase','close','far','hood']),HUD_MIRROR=Object.freeze({far:{baixo:350,medio:450,alto:600,ultra:600},width:[180,.22,380],top:10,every:{baixo:3,medio:2,alto:1,ultra:1}});
 let hudOverlay=null,hudMirrorShown=false;
 function hudMirrorWanted(){
  return HUD_MIRROR_MODES.has(mode)&&ready&&sessionStarted&&!intro.active&&!gridPreview()&&!watchedRival()&&!!MIRROR_SIZES[graphics.values.mirrors]&&!car.fall
@@ -755,25 +831,27 @@ function hudMirrorOverlay(){
  if(hudOverlay)return hudOverlay;
  const scene=new THREE.Scene(),cam=new THREE.OrthographicCamera(-1,1,1,-1,0,2),frame=new THREE.Mesh(new THREE.PlaneGeometry(2,2),new THREE.MeshBasicMaterial({color:0x0a0c0d,toneMapped:false,depthTest:false}));
  const glassGeo=new THREE.PlaneGeometry(2,2),uv=glassGeo.attributes.uv;for(let i=0;i<uv.count;i++)uv.setX(i,1-uv.getX(i));
- const glass=new THREE.Mesh(glassGeo,new THREE.MeshBasicMaterial({map:cockpit.mirrorTarget.texture,depthTest:false}));glass.renderOrder=1;cam.position.z=1;scene.add(frame,glass);
- return hudOverlay={scene,cam,frame,glass};
+ const looks=[true,false].map(toneMapped=>mirrorGlass(new THREE.MeshBasicMaterial({map:cockpit.mirrorTarget.texture,depthTest:false,toneMapped})));
+ const glass=new THREE.Mesh(glassGeo,looks[0]);glass.renderOrder=1;cam.position.z=1;scene.add(frame,glass);
+ return hudOverlay={scene,cam,frame,glass,looks};
 }
 // Over the finished frame: the frame 3 px round the glass, the glass at the target's own proportions.
+const mirrorHidden=[],MIRROR_SKIP=new Set(['Pessoas_paradas_boxes','Fiscais_e_cinegrafistas','Equipes_adversarias','Equipe_box99','Bandeiras_varetas_e_placas','Contato_com_o_chao','Respingos_do_lago','Folhas_caindo','Refletores_velocidade','Suportes_refletores','Box99_objetos']);let mirrorSkip=null;
+function hideInMirror(){
+ if(mirrorSkip?.circuit!==loadedCircuit||renderedFrame-mirrorSkip.at>600){mirrorSkip={circuit:loadedCircuit,at:renderedFrame,list:[]};const look=o=>{if(MIRROR_SKIP.has(o.name)){mirrorSkip.list.push(o);return;}for(const c of o.children)look(c);};look(scene);}
+ mirrorHidden.length=0;for(const o of mirrorSkip.list)if(o.visible){o.visible=false;mirrorHidden.push(o);}return mirrorHidden;
+}
 function drawHudMirror(){
  const o=hudMirrorOverlay(),[min,share,max]=HUD_MIRROR.width,target=cockpit.mirrorTarget,w=Math.round(Math.min(max,Math.max(min,innerWidth*share))),h=Math.round(w*target.height/target.width),x=Math.round((innerWidth-w)/2),y=innerHeight-HUD_MIRROR.top-h,b=3;
  const saved={tone:renderer.toneMapping,exposure:renderer.toneMappingExposure,space:renderer.outputColorSpace,autoClear:renderer.autoClear,viewport:renderer.getViewport(new THREE.Vector4()),scissor:renderer.getScissorTest()};
- renderer.setRenderTarget(null);renderer.autoClear=false;renderer.toneMapping=THREE.ACESFilmicToneMapping;renderer.toneMappingExposure=1;renderer.outputColorSpace=THREE.SRGBColorSpace;
+ renderer.setRenderTarget(null);renderer.autoClear=false;renderer.toneMapping=THREE.CustomToneMapping;renderer.toneMappingExposure=weather.exposure;renderer.outputColorSpace=THREE.SRGBColorSpace;
  o.glass.visible=false;o.frame.visible=true;renderer.setViewport(x-b,y-b,w+2*b,h+2*b);renderer.render(o.scene,o.cam);
- o.glass.visible=true;o.frame.visible=false;renderer.setViewport(x,y,w,h);renderer.render(o.scene,o.cam);
+ // (the Simples look's picture has its tone already)
+ o.glass.material=o.looks[MIRROR_CODED.value];o.glass.visible=true;o.frame.visible=false;renderer.setViewport(x,y,w,h);renderer.render(o.scene,o.cam);
  renderer.toneMapping=saved.tone;renderer.toneMappingExposure=saved.exposure;renderer.outputColorSpace=saved.space;renderer.autoClear=saved.autoClear;renderer.setViewport(saved.viewport);renderer.setScissorTest(saved.scissor);
 }
-function mirrorReady(){
- if(cinematic.level!=='off'||mirrorPrograms===true)return true;
- if(!mirrorPrograms){const target=cockpit.mirrorTarget,job=mirrorPrograms=compileInSlices(renderer,scene,cockpit.rearCamera,()=>target).catch(err=>console.warn(err)).finally(()=>{if(mirrorPrograms===job)mirrorPrograms=true;});}
- return false;
-}
 function precompileGraphics(){
- const token=graphicsCompiling={};graphicsPanel.busy(true);mirrorPrograms=null;
+ const token=graphicsCompiling={};graphicsPanel.busy(true);
  // Never held for good: after 30 s the picture comes back and whatever is left compiles as before. Not
  // sooner: the page answers meanwhile, and a busy machine took over 8 s for the Simples look's hundred
  // programs; coming back then built the rest inside one frame, the very freeze this avoids. The cars'
@@ -785,18 +863,21 @@ function precompileGraphics(){
 // headlights and every car's grip. Taken at once (a paused race too): the next frames show it. A change that brings
 // lights in or takes them out (headlights.js) needs new programs, compiled in slices like the Gráficos tab's.
 function applyWeather(){
- const own=playerWeather();weather=weatherProfile(weatherOverride?.time??own.time,weatherOverride?.rain??own.rain);
+ const own=playerWeather();weather=weatherProfile(weatherOverride?.time??own.time,weatherOverride?.rain??own.rain,circuit?.id);
  sunDirection.fromArray(weather.sun.direction).normalize();sunOffset.copy(sunDirection).multiplyScalar(140);sunPlacement.setDirection(sunDirection);carShadow.direction.copy(sunDirection);
  sun.color.set(weather.sun.color);sun.intensity=weather.sun.intensity;sun.shadow.bias=weather.shadowBias.bias;sun.shadow.normalBias=weather.shadowBias.normalBias;
  skyFill.color.set(weather.fill.sky);skyFill.groundColor.set(weather.fill.ground);skyFill.intensity=weather.fill.intensity;
+ carContact.setSun(sunDirection,weather.sun.intensity,weather.ambient*1.9);
  // The tyres on a wet track (physics.js weatherGrip): the player's car and the rivals', and those the next start builds.
  if(car)car.weatherGrip=weather.grip;if(immersive){immersive.field.weatherGrip=weather.grip;for(const r of immersive.rivals??[])r.car.weatherGrip=weather.grip;}
  // A wet kerb throws no grit (tyre-smoke.js kerbFrom), a wet tyre lays no rubber (skid-marks.js).
  if(tyreSmoke)tyreSmoke.wet=weather.wetness;if(skidMarks)skidMarks.wet=weather.wetness;
  if(!renderer)return;
+ // Another sun: the kept shadows are the old one's.
+ keptSun.stale=true;
  scene.environmentIntensity=weather.environment;
  // New lighting maps: the cars wearing the sky's old one take the new one (a probe or the grid's picture keep theirs).
- if(sky.setWeather(weather))carReflections.useRaceMap();
+ if(sky.setWeather(weather)){carReflections.useRaceMap();carReflections.retake();}
  cinematic.setSun(sunDirection);cinematic.setLook(weather.look);speedFx?.motes.setSun(sunDirection);
  // The Simples look has no eye adaptation: its exposure follows the light.
  renderer.toneMappingExposure=weather.exposure;
@@ -870,20 +951,22 @@ function updateLamps(dt){
  const ease=dt>0?1-Math.exp(-dt*2.5):1,flood=floodLevel;floodLevel+=((floodlit?1:0)-floodLevel)*ease;if(floodLevel<.002&&!floodlit)floodLevel=0;
  if(flood>0||floodLevel>0){skyFill.intensity=weather.fill.intensity*(1+(FLOODLIGHT.gain-1)*floodLevel);skyFill.color.lerpColors(floodSky.set(weather.fill.sky),floodWarm,floodLevel);}
  const racing=!immersive?.active||phase!=='crowd',lit=weather.lights&&racing;lampCars.length=0;
- for(const obj of immersive?.visual?.rivals??[]){const heads=obj.userData.headlights;if(heads)heads.visible=lit&&obj.visible;if(lit&&obj.visible)lampCars.push({obj,set:obj.userData.lampSet,head:RIVAL_BEAM,tail:1});}
- // The player's own beam on the road comes from here too (its spot lights light what stands up in it).
- if(playerLamps.lit)lampCars.push({obj:carBody,set:playerLamps.set,head:1,tail:1});
+ for(const obj of immersive?.visual?.rivals??[]){const heads=obj.userData.headlights;if(heads)heads.visible=lit&&obj.visible;if(lit&&obj.visible)lampCars.push({obj,set:obj.userData.lampSet,head:RIVAL_BEAM,tail:1,sides:bodywork.beams(obj,LAMP_SETS[obj.userData.lampSet??'milha'].lamps)});}
+ // The player's own beam on the road comes from here too (its spot lights light what stands up in it). A lamp broken in a
+ // crash lights nothing, neither here nor there, until it is mended.
+ if(playerLamps.lit){const sides=bodywork.beams(null,LAMP_SETS[playerLamps.set].lamps);playerLamps.setSides(sides);lampCars.push({obj:carBody,set:playerLamps.set,head:1,tail:1,own:true,sides});}
  updateRoadLamps(lampCars,camera.position,lampLimit??ROAD_LAMP_LIMIT[graphics.values.materials]??12,weather.lamps,floods?.lamps??[],FLOOD.slots);
 }
 reducedMotion.addEventListener('change',()=>{if(cinematic)cinematic.setFeatures(cinematicFeatures());});
 const cinematicFeatures=()=>({ao:graphics.values.ao,lens:graphics.values.lens,motionBlur:graphics.values.motionBlur&&!reducedMotion.matches,samples:graphics.values.antialias});
+const antialiasText=()=>{const n=cinematic.stats.samples;return n>1?`MSAA ${n}×`:graphics.values.antialias===1?'bordas suaves':'sem antisserrilhado';};
 // The game's own lines in the full performance overlay.
 function debugLines(){
  const g=graphics.values,c=cinematic?.info(),shadow=SHADOW_LEVELS[g.shadows],ratio=v=>v.toLocaleString('pt-BR',{maximumFractionDigits:2});
  const rows=[['Gráficos',`${GRAPHICS_LEVEL_NAMES[graphics.level]}${graphics.auto?` (automático: ${autoReason(touchDevice,device)})`:''}${graphics.changed.length?` · ${graphics.changed.length} ajuste${graphics.changed.length>1?'s':''} à mão`:''}`],
   ['Densidade',`máx. ${ratio(resolution.max)}× · ${g.dynamicResolution?`dinâmica (mín. ${ratio(resolution.min)}×)`:'fixa'}${frameCap.limit?` · limite ${frameCap.limit} FPS${(r=>r>frameCap.limit+.5?` · desenhando ${Math.round(r)} para ficar liso`:'')(frameCap.rate(displayCadence.measured?displayCadence.hz:0))}`:''}`]];
  rows.push(['Fluidez',`meta ${dynamicTarget()} FPS · ritmo do navegador ${displayCadence.measured?'≈':'estimado '}${displayCadence.hz} Hz`],['Materiais',GRAPHICS_LEVEL_NAMES[g.materials]]);
- if(c)rows.push(['Visual',c.level==='off'?'Simples':`${c.level==='full'?'Completo':'Leve'} · ${c.passes} passes · MSAA ${c.samples}×${c.ao?' · oclusão':''}${c.lens?' · lente':''}`]);
+ if(c)rows.push(['Visual',c.level==='off'?`Simples · ${antialiasText()}`:`${c.level==='full'?'Completo':'Leve'} · ${c.passes} passes · ${antialiasText()}${c.ao?' · oclusão':''}${c.lens?' · lente':''}`]);
  rows.push(['Sombras',shadow&&renderer?`${sun.shadow.mapSize.x} px · ${shadow.reach} m${shadow.car?` · carros ${shadow.car.size} px × ${shadow.car.cars}`:''}`:'desligadas'],['Visão',`neblina até ${scene.fog?.far??'-'} m · ${GRAPHICS_OPTIONS.water.choices.find(([v])=>v===g.water)[1].toLowerCase()} nos lagos`]);
  if(ready)rows.push(['Cenário',`${GRAPHICS_OPTIONS.scenery.choices.find(([v])=>v===sceneryBuilt)?.[1]??'-'} · ${landscape?.stats.trees??0} árvores · ${(immersive?.visual?.rivals?.length??0)+1} carros`],['Pista',`${circuit.name} · câmera ${$('camera').querySelector(`option[value="${mode}"]`)?.textContent??mode}`]);
  return rows;
@@ -1066,7 +1149,7 @@ async function setLivery(value){
  model.updateMatrixWorld(true);const structuralParts=[];
  model.traverse(o=>{if(o.isMesh&&(Array.isArray(o.material)?o.material:[o.material]).some(m=>m.name==='Chapa_fechamento_V04'))structuralParts.push(o);});
  for(const part of structuralParts){const local=part.matrixWorld.clone();carStructure.add(part);local.decompose(part.position,part.quaternion,part.scale);}
- opalaShell.add(model,carStructure);windscreen.attach(model,opalaShell);sideMirrors.attach(model,carBody,cockpit.eye);cabinVisibility();activeLivery=value;status('');if(sessionStarted&&immersive)paintCar();
+ opalaShell.add(model,carStructure);windscreen.attach(model,opalaShell);sideMirrors.attach(model,carBody,cockpit.eye);cabinVisibility();activeLivery=value;status('');if(sessionStarted&&immersive){paintCar();readyBatch();}
  preferences.update({livery:value});if(ready)carAudio.effect('paint');
  }finally{
   if(token===loadToken){
@@ -1093,6 +1176,7 @@ async function fuscaWanted(){
 // The player's car as a Fusca in entry's colours (a Copa Fusca car, race-roster.js; null: back to the Opala). Meanwhile the Opala's body,
 // cockpit and brake lamps hide, and the driver and the cockpit camera move to the Fusca's seat.
 function showFusca(entry){
+ bodywork.forget();
  const on=!!entry&&fuscaBody.apply(fuscaTemplate,entry);if(!on)fuscaBody.clear();
  opalaShell.visible=!on;seatShift.fromArray(on?FUSCA_SEAT:[0,0,0]);eyeShift.fromArray(on?FUSCA_EYE:[0,0,0]);cabinVisibility();attachOpenings();
  // Its door mirrors' own glass, seen from the cockpit camera there.
@@ -1207,7 +1291,7 @@ function updateCar(dt){
  }
  // The frame's contact shadows start with this car's (fading in the air and on its side), and its wheels blur at speed.
  const wheelsShown=fuscaBody.active?!!fuscaBody.car?.visible:!!model?.visible&&opalaShell.visible;
- carContact.begin();carContact.car(carRoot,car,fuscaBody.active?'fusca':'opala',wheelsShown?(fuscaBody.active?fuscaBody.wheels:wheels):null);
+ carContact.begin(camera.position,camera.fov);carContact.car(carRoot,car,fuscaBody.active?'fusca':'opala',wheelsShown?(fuscaBody.active?fuscaBody.wheels:wheels):null);
 }
 function setBodyTilt(roll,pitch){
  bodyTilt.setFromEuler(bodyEuler.set(roll,0,pitch));bodyTiltInverse.copy(bodyTilt).invert();
@@ -1640,15 +1724,15 @@ let lidMirror=null;const LID_MIRROR_FOV=16;
 const renderAhead=()=>clamp(accumulator,0,1/120);
 // Adaptive resolution: slower GPUs trade sharpness for a steady frame rate, between the Gráficos
 // tab's pixel density (max) and a floor; target follows the browser cadence or the player's choice.
-const resolution={max:Math.min(devicePixelRatio,graphics.values.resolution),min:resolutionFloor(graphics.level,touchDevice),dynamic:true,frame:1/60,timer:0,changes:0};
-// Each change rebuilds the drawing buffer, so the pace (graphics-settings.js ResolutionPace) keeps them few; where it
+const resolution={max:Math.min(canvasRatio(),graphics.values.resolution),min:resolutionFloor(graphics.level,touchDevice),dynamic:true,frame:1/60,timer:0,changes:0};
+// When and how far it moves is graphics-settings.js's (ResolutionPace, adaptivePixelRatio), every half second; where it
 // settles is remembered per level for this video chip (device.ratios): the next race starts there.
 const resolutionPace=new ResolutionPace();
 function adaptResolution(rawDt){
- if(rawDt>.25||!resolution.dynamic)return;resolution.frame+=(rawDt-resolution.frame)*.05;resolution.timer+=rawDt;if(resolution.timer<1.5)return;resolution.timer=0;
- const current=renderer.getPixelRatio(),gpu=debugOverlay.frameGpuMs===null?null:debugOverlay.frameGpuMs/1000,target=dynamicTarget();
- const next=resolutionPace.decide(current,adaptivePixelRatio(current,{min:resolution.min,max:resolution.max,frameSeconds:resolution.frame,gpuSeconds:gpu,targetFps:target,tight:graphics.level==='baixo'}),{far:(gpu??resolution.frame)*Math.max(1,target)>1.6});
- if(Math.abs(next-current)>.001){renderer.setPixelRatio(next);renderer.setSize(innerWidth,innerHeight,false);resolution.changes++;device.ratios[graphics.level]=+next.toFixed(3);saveDevice();}
+ if(rawDt>.25||!resolution.dynamic)return;resolution.frame+=(rawDt-resolution.frame)*.05;resolution.timer+=rawDt;if(resolution.timer<.5)return;resolution.timer=0;
+ const current=density.scene,gpu=debugOverlay.frameGpuMs===null?null:debugOverlay.frameGpuMs/1000,target=dynamicTarget();
+ const next=resolutionPace.decide(current,adaptivePixelRatio(current,{min:resolution.min,max:resolution.max,frameSeconds:resolution.frame,gpuSeconds:gpu,targetFps:target}),{far:(gpu??resolution.frame)*Math.max(1,target)>1.35});
+ if(Math.abs(next-current)>.001){setSceneRatio(next);resolution.changes++;debugOverlay.frameGpuMs=null;device.ratios[graphics.level]=+next.toFixed(3);saveDevice();}
 }
 // The car screen's garage drawn sharper than the race (there the player admires the car): computers up to twice the
 // screen's pixels by Gráficos level (STUDIO_DENSITY, at most ~8 MP: a 4K picture), phones up to their own density.
@@ -1656,11 +1740,11 @@ function adaptResolution(rawDt){
 const STUDIO_DENSITY=Object.freeze({baixo:1,medio:1.5,alto:2,ultra:2}),studioView={saved:null,ratio:1,slow:0};
 function studioDensity(on,rawDt=0){
  if(!renderer)return;
- if(!on){if(studioView.saved!==null){const back=clamp(studioView.saved,resolution.min,resolution.max);studioView.saved=null;if(Math.abs(renderer.getPixelRatio()-back)>.001){renderer.setPixelRatio(back);renderer.setSize(innerWidth,innerHeight,false);}}return;}
+ if(!on){if(studioView.saved!==null){studioView.saved=null;setCanvas(canvasRatio());setSceneRatio(density.scene);}return;}
  if(studioView.saved===null){const top=STUDIO_DENSITY[graphics.level]??1.5;studioView.saved=renderer.getPixelRatio();studioView.ratio=touchDevice?Math.min(devicePixelRatio,top):Math.max(Math.min(devicePixelRatio,2),top);studioView.slow=0;}
  if(carSelect.live&&!carSelect.studio.next&&rawDt<.25){studioView.slow=Math.max(0,studioView.slow+(rawDt>1/40?rawDt:-rawDt/2));if(studioView.slow>1.5&&studioView.ratio>1){studioView.ratio=Math.max(1,studioView.ratio-.25);studioView.slow=0;}}
  const want=Math.min(studioView.ratio,Math.sqrt(8.3e6/Math.max(1,innerWidth*innerHeight)));
- if(Math.abs(renderer.getPixelRatio()-want)>.001){renderer.setPixelRatio(want);renderer.setSize(innerWidth,innerHeight,false);}
+ setCanvas(want);
 }
 // The Gráficos tab's FPS limit (graphics-settings.js FrameLimiter).
 const frameCap=new FrameLimiter();
@@ -1668,7 +1752,8 @@ const frameCap=new FrameLimiter();
 // refilled, not made anew twice a frame (what the garbage collector then pauses for).
 const frameCars=[],frameViewport=[0,0];
 function carsThisFrame(){frameCars.length=0;frameCars.push(car);for(const r of immersive?.rivals??[])frameCars.push(r.car);return frameCars;}
-function viewportThisFrame(){frameViewport[0]=renderer.domElement.width;frameViewport[1]=renderer.domElement.height;return frameViewport;}
+function viewportThisFrame(){const s=cinematic.sceneSize();frameViewport[0]=s.x;frameViewport[1]=s.y;return frameViewport;}
+const sceneHeight=()=>cinematic.sceneSize().y;
 // Automático's watch over the race (graphics-settings.js FrameWatch): far under the target with nothing left for dynamic
 // resolution to give, it steps down one level, once, and says so (remembered for this video chip); a level chosen by
 // hand is never changed, the player only gets a hint, once.
@@ -1680,7 +1765,7 @@ const frameWatch=new FrameWatch(),GOOD_RACES=3,raceWatch={seconds:0,heavy:false}
 function watchFrames(rawDt){
  if(multiplayer)return;
  if(rawDt>0&&rawDt<.5)raceWatch.seconds+=rawDt;
- const floor=!resolution.dynamic||renderer.getPixelRatio()<=resolution.min+.001;
+ const floor=!resolution.dynamic||density.scene<=resolution.min+.001;
  if(frameWatch.feed(rawDt,{target:dynamicTarget(),floor}))heavyRace();
 }
 function heavyRace(){
@@ -1731,8 +1816,17 @@ function frame(now=performance.now()){requestAnimationFrame(frame);
  if(now>displayCheck){displayCheck=now+750;const place=[window.screenX,window.screenY,window.screen.width,window.screen.height,devicePixelRatio].join(':');if(place!==displayLocation){displayLocation=place;displayCadence.reset();}}
  if(!document.hidden)displayCadence.observe(now,!sessionStarted&&!loading&&!['cars','visual'].includes(screen));
  if(frameCap.skip(now,displayCadence.measured?displayCadence.hz:0))return;if(graphicsCompiling){clock.update().getDelta();return;}debugOverlay.begin(now);try{runFrame();}finally{debugOverlay.end();}}
+// Of the scenery, what the first half a kilometre will show (perf-probe.js sendAhead).
+function sceneryAhead(near=500){const list=[];scene.traverse(o=>{if(o.isMesh&&o.userData.cullBox?.distanceToPoint(carRoot.position)<near)list.push(o);});return list;}
+// A first look inside the car, unseen (the load screen is up): its programs and buffers are there already, but D3D builds its
+// own variant of each program at the first draw of each kind of mesh, a sixth of a second at the first change to the cockpit.
+// The view the race starts in is drawn over it at once.
+function rehearseCockpit(){
+ for(const view of ['cockpit',mode]){setCameraMode(view);updateCar(1);cockpit.update(car,0);driver.update(car,0);updateCamera(1);scene.updateMatrixWorld();cinematic.render(scene,camera,{mode:view});}
+ cinematic.resetAdaptation();
+}
 // One frame of the game: controls, physics steps, people, cameras and the picture.
-function runFrame(){scene.matrixWorldAutoUpdate=true;const rawDt=clock.update().getDelta(),dt=Math.min(rawDt,.08);resumeTick(rawDt);fillStands();gamepad.suspended=wheel.learning;gamepad.poll(dt);wheel.poll(dt);if($('settings').open)wheelPanel.frame();multiplayer?.frame(dt);mobile?.update(paused,pitstop?.coffee||walker?.active?'crowd':immersive?.active?immersive.state.phase:'race');if(touchDevice)document.body.classList.toggle('can-look-back',lookBackAllowed());updateCountdown();if(!ready||!sessionStarted){action.update(0,{active:false});actionNotice.update(0,null,false);carAudio.updateScene({},[],dt);const onCars=renderer&&!sessionStarted&&!$('cars').classList.contains('hidden'),onLook=renderer&&!sessionStarted&&!$('visual').classList.contains('hidden');studioDensity(onCars||onLook,rawDt);if(onCars)carSelect.render(renderer,dt);else if(onLook)lookSelect.render(renderer,dt);return;}studioDensity(false);
+function runFrame(){scene.matrixWorldAutoUpdate=true;carBatch.back();const rawDt=clock.update().getDelta(),dt=Math.min(rawDt,.08);resumeTick(rawDt);fillStands();gamepad.suspended=wheel.learning;gamepad.poll(dt);wheel.poll(dt);if($('settings').open)wheelPanel.frame();multiplayer?.frame(dt);mobile?.update(paused,pitstop?.coffee||walker?.active?'crowd':immersive?.active?immersive.state.phase:'race');if(touchDevice)document.body.classList.toggle('can-look-back',lookBackAllowed());updateCountdown();if(!ready||!sessionStarted){action.update(0,{active:false});actionNotice.update(0,null,false);carAudio.updateScene({},[],dt);const onCars=renderer&&!sessionStarted&&!$('cars').classList.contains('hidden'),onLook=renderer&&!sessionStarted&&!$('visual').classList.contains('hidden');studioDensity(onCars||onLook,rawDt);if(onCars)carSelect.render(renderer,dt);else if(onLook)lookSelect.render(renderer,dt);return;}studioDensity(false);
  renderedFrame++;if(!paused&&!document.hidden){adaptResolution(rawDt);if(!intro.active&&!trackHistory.active&&!navigator.webdriver)watchFrames(rawDt);}
  if(intro.active&&automatic)intro.stop();
  if(intro.active&&!immersive.active&&immersive.freeCountdown>0){immersive.freeCountdown=3;$('raceCountdown').hidden=true;}
@@ -1744,7 +1838,7 @@ function runFrame(){scene.matrixWorldAutoUpdate=true;const rawDt=clock.update().
  const heard=watchedRival()?.car??car;
  if(automatic&&!paused&&(mobile?.throttle||mobile?.brake||mobile?.steering||gamepad.driving||wheel.driving))takeWheel();
  if(arenaMode?.demo&&!paused&&(mobile?.throttle||mobile?.brake||mobile?.steering||gamepad.driving||wheel.driving))arenaMode.stopDemo('VOCÊ ASSUMIU O CARRO');
- if(!paused&&!frozen){if(automatic)immersive.recordAssisted=true;accumulator+=dt*fallView.timeScale;while(accumulator>=1/120){const command=automatic?pilot(1/120):arenaMode?.demo?arenaMode.demoCommand():input(1/120);if(outOfFuel()){command.throttle=0;command.reverse=0;}if(car.fall)Object.assign(command,{throttle:0,brake:0,left:0,right:0,reverse:0,handbrake:0});walker?.drive(command,{wait:!!(pitstop?.opened||pitstop?.willOpen())});if(!(walker?.active?false:pitstop?.beforeStep(command,1/120))&&!immersive?.step(command,1/120)){const before=Math.hypot(car.vx,car.vy);arenaMode?.beforeStep();car.step(command,1/120);const impact=Math.max(car.wallImpactSpeed??0,car.crashImpactSpeed??0,before-Math.hypot(car.vx,car.vy));arenaMode?.step(1/120,impact,{handbrake:!!command.handbrake,latched:!!mobile?.handbrake});if(impact>4){if(heard===car)carAudio.effect('collision');if(!car.fall)immersive?.wallImpact(impact);frameImpact=Math.max(frameImpact,impact);}const heardBefore=Math.hypot(heard.vx,heard.vy);immersive?.stepFree(1/120,command);if(heard!==car&&Math.max(heard.wallImpactSpeed??0,heard.crashImpactSpeed??0,heardBefore-Math.hypot(heard.vx,heard.vy))>4)carAudio.effect('collision');}lakeContact?.step(car,1/120);futebol?.step(car,1/120);skidMarks.update(car,command,1/120);recordGhost(command);accumulator-=1/120;if(!immersive.active&&immersive.freeResultReady&&!multiplayer?.holdResults()){menu(true);break;}}}
+ if(!paused&&!frozen){if(automatic)immersive.recordAssisted=true;accumulator+=dt*fallView.timeScale;while(accumulator>=1/120){const command=automatic?pilot(1/120):arenaMode?.demo?arenaMode.demoCommand():input(1/120);if(outOfFuel()){command.throttle=0;command.reverse=0;}if(car.fall)Object.assign(command,{throttle:0,brake:0,left:0,right:0,reverse:0,handbrake:0});walker?.drive(command,{wait:!!(pitstop?.opened||pitstop?.willOpen())});if(!(walker?.active?false:pitstop?.beforeStep(command,1/120))&&!immersive?.step(command,1/120)){const before=Math.hypot(car.vx,car.vy);arenaMode?.beforeStep();car.step(command,1/120);if(!car.fall)bodywork.blow(car);const impact=Math.max(car.wallImpactSpeed??0,car.crashImpactSpeed??0,before-Math.hypot(car.vx,car.vy));arenaMode?.step(1/120,impact,{handbrake:!!command.handbrake,latched:!!mobile?.handbrake});if(impact>4){if(heard===car)carAudio.effect('collision');if(!car.fall)immersive?.wallImpact(impact);frameImpact=Math.max(frameImpact,impact);}const heardBefore=Math.hypot(heard.vx,heard.vy);immersive?.stepFree(1/120,command);if(heard!==car&&Math.max(heard.wallImpactSpeed??0,heard.crashImpactSpeed??0,heardBefore-Math.hypot(heard.vx,heard.vy))>4)carAudio.effect('collision');}lakeContact?.step(car,1/120);futebol?.step(car,1/120);skidMarks.update(car,command,1/120);recordGhost(command);accumulator-=1/120;if(!immersive.active&&immersive.freeResultReady&&!multiplayer?.holdResults()){menu(true);break;}}}
  if(car.cliff&&!paused&&!frozen)playerFall(trackFall(car,dt*fallView.timeScale));
  // Any car meeting the ground below the wall goes up (the player's, a rival's): heard from afar, fainter.
  if(explosions&&!paused&&!frozen){
@@ -1755,7 +1849,7 @@ function runFrame(){scene.matrixWorldAutoUpdate=true;const rawDt=clock.update().
  }
  automaticRecords.update(immersive);automaticAIRecords.update(immersive);updateRecordTvs(performance.now());if(contaOnline&&immersive&&car)contaOnline.frame(onlineRun());
  skidMarks.flush();
- tyreSmoke.clearView(...(isInside()?[1.5,9]:followsCar(mode)?[.6,Math.max(2,(CAMERA_FRAMES[mode]?.back??9)*.45)]:[.5,2]));tyreSmoke.update(car,skidMarks.wheels,paused||frozen?0:dt,renderer.domElement.height);if(!paused&&!frozen)for(const r of immersive?.rivals??[])if(r.broken?.smokeLeft>0)tyreSmoke.plume(r.car,dt);lakeContact?.update(paused?0:dt,renderer.domElement.height);treeField?.update(paused?0:dt,renderer.domElement.height);
+ tyreSmoke.clearView(...(isInside()?[1.5,9]:followsCar(mode)?[.6,Math.max(2,(CAMERA_FRAMES[mode]?.back??9)*.45)]:[.5,2]));tyreSmoke.update(car,skidMarks.wheels,paused||frozen?0:dt,sceneHeight());if(!paused&&!frozen)for(const r of immersive?.rivals??[])if(r.broken?.smokeLeft>0)tyreSmoke.plume(r.car,dt);lakeContact?.update(paused?0:dt,sceneHeight());treeField?.update(paused?0:dt,sceneHeight());
  const actionImpact=Math.max(frameImpact,immersive?.takeKnock()??0);
  const actionActive=!paused&&!frozen&&!intro.active&&!car.fall&&!automatic&&!watchedRival()&&!gridPreview()&&!pitstop?.opened&&!immersive?.onFoot()&&!walker?.active&&(immersive?.active?immersive.state.phase==='race':!immersive.freeCountdown&&!immersive.freeResultReady);
  action.update(paused||frozen?0:dt,{car,rivals:immersive?.rivals??[],impact:actionImpact,active:actionActive});
@@ -1778,7 +1872,7 @@ function runFrame(){scene.matrixWorldAutoUpdate=true;const rawDt=clock.update().
  carAudio.honk(pressed('KeyH')&&!paused&&!frozen&&!intro.active&&heard===car&&!pitstop?.opened&&!immersive?.onFoot()&&!walker?.active,car.mechanics?.name==='fusca'?'fusca':'opala',mode);
  carAudio.updateScene({...immersive?.audioScene(heard),speed:Math.hypot(heard.vx,heard.vy),onRoad:heard.surface.onRoad,rain:weather.drops,wet:weather.wetness,...speedFx?.sound(heard===car?car:null),camera:mode},immersive?.state.takeSounds()??[],dt);
  if(futebol){futebol.view.ahead=renderAhead();futebol.view.shown=sessionStarted&&!paused&&!intro.active&&raceResults.root.hidden;}
- sky.update(paused?0:dt);landscape?.update(paused?0:dt,camera);for(const far of farMerges)far.update(camera);arenaMode?.frame(paused?0:dt);for(const extra of circuitExtras)extra.update?.(paused?0:dt,camera);
+ sky.update(paused?0:dt);landscape?.update(paused?0:dt,camera,carsThisFrame());for(const far of farMerges)far.update(camera);arenaMode?.frame(paused?0:dt);for(const extra of circuitExtras)extra.update?.(paused?0:dt,camera);
  // A watched rival is posed by immersive.update below: its camera follows after that.
  updateOpenings(paused?0:dt);updateCar(dt);if(!watchedRival())updateCamera(dt);const dash=cockpit.update(car,paused?0:dt,heard===car?carAudio.state:null),phoneArrived=dash.phoneArrived;if(phoneArrived)carAudio.notifyPhone();fuscaBody.update(dash.speed,dash.rpm,(immersive?.active?immersive.state.fuel:immersive?.freeFuel??12)/(immersive?.tank??12));driver.look(pilotLook());driver.update(car,paused?0:dt,{command:driveCommand,impact:frameImpact,phoneArrived});gamepad.bump(actionImpact);frameImpact=0;lapBanner(paused?0:dt);lastHud+=dt;if(lastHud>.07){hud();lastHud=0;}
  if(immersive?.visual)immersive.visual.renderAhead=renderAhead();immersive?.update(paused?0:dt,camera);if(watchedRival())updateCamera(dt);
@@ -1828,7 +1922,7 @@ function runFrame(){scene.matrixWorldAutoUpdate=true;const rawDt=clock.update().
  // The rain falls round the eye (out of the cabin in the cockpit and bonnet views) and the cars throw their spray.
  roadSurface?.tickRain?.(paused||frozen?0:dt);
  splashGround.point.copy(carRoot.position);splashGround.normal.set(0,1,0).applyQuaternion(carRoot.quaternion);
- rain.update(paused||frozen?0:dt,camera,{cabin:carBody,inside:isInside()||mode==='hood',cars:carsThisFrame(),viewport:renderer.domElement.height,ground:car.fall?null:splashGround});
+ rain.update(paused||frozen?0:dt,camera,{cabin:carBody,inside:isInside()||mode==='hood',cars:carsThisFrame(),viewport:sceneHeight(),ground:car.fall?null:splashGround});
  // The drops on the windscreen, seen from the Opala's cockpit; the wipers turn in every view.
  windscreen.update(paused||frozen?0:dt,{rain:weather.drops,speed:Math.hypot(car.vx,car.vy),inside:mode==='cockpit'&&!fuscaBody.active&&!immersive?.onFoot()});
  // The Fusca's: its drops on the player's Fusca, built afresh with each new clone of it.
@@ -1838,6 +1932,10 @@ function runFrame(){scene.matrixWorldAutoUpdate=true;const rawDt=clock.update().
  // cars' shadow tiles, the mirror, the reflection probe, the picture) reuses it; three.js walked all of it again for
  // each of them (thousands of objects, a fifth of a frame's processor time).
  scene.updateMatrixWorld();scene.matrixWorldAutoUpdate=false;
+ // The camera is final here: the trees round it are the built ones, the rest pictures of themselves (tree-field.js).
+ landscape?.look(camera);groundLod?.update(camera.position,GroundLod.share(sceneHeight(),camera.fov));
+ {const joined=batchCar();workBodywork(joined);if(joined)carBatch.show(camera.position);}
+ holdSun();
  carShadow.update(renderer,carShadowRoots());
  // Render the reflection from this frame's car pose before displaying the cockpit.
  // A simulation-time timer made the mirror visibly stutter, especially at low FPS.
@@ -1845,21 +1943,24 @@ function runFrame(){scene.matrixWorldAutoUpdate=true;const rawDt=clock.update().
  // Mirrors switched off in the Gráficos tab skip this extra pass.
  // A Fusca's (fusca-cockpit.js) take the same picture, from its own mirror's height.
  const mirrors=fuscaBody.active?fuscaMirrors:sideMirrors;
- const inside=mode==='cockpit',hudWanted=!inside&&hudMirrorWanted(),hudDue=hudWanted&&renderedFrame%(HUD_MIRROR.every[graphics.level]??1)===0;
- hudMirrorShown=hudWanted&&mirrorReady();document.body.classList.toggle('hud-mirror',hudMirrorShown);
- if((inside||hudDue)&&!gridPreview()&&!watchedCar&&MIRROR_SIZES[graphics.values.mirrors]&&mirrorReady()){
+ const inside=mode==='cockpit',hudWanted=!inside&&hudMirrorWanted(),hudDue=hudWanted&&(!hudMirrorShown||renderedFrame%(HUD_MIRROR.every[graphics.level]??1)===0);
+ hudMirrorShown=hudWanted;document.body.classList.toggle('hud-mirror',hudMirrorShown);
+ if((inside||hudDue)&&!gridPreview()&&!watchedCar&&MIRROR_SIZES[graphics.values.mirrors]){
   // The mirror sees the road behind, not the body round it (the classic view hides it anyway).
-  const bodyShown=!!model?.visible,cockpitShown=cockpit.root.visible;cockpit.root.visible=false;driver.root.visible=false;if(model)model.visible=false;if(fuscaBody.car)fuscaBody.car.visible=false;
-  const mirrorHeight=fuscaBody.active?1.28:1.14,rear=cockpit.rearCamera,mirrorTarget=cockpit.mirrorTarget;
+  const bodyShown=!!model?.visible,cockpitShown=cockpit.root.visible;cockpit.root.visible=false;driver.root.visible=false;if(model)model.visible=false;if(fuscaBody.car)fuscaBody.car.visible=false;carBatch.root.visible=false;
+  const mirrorHeight=fuscaBody.active?1.28:1.14,rear=cockpit.rearCamera,mirrorTarget=mirrorPicture();
   rear.position.set(-.65,mirrorHeight,0).applyMatrix4(carBody.matrixWorld);
   look.set(-30,mirrorHeight,0).applyMatrix4(carBody.matrixWorld);
   rear.up.set(0,1,0).transformDirection(carBody.matrixWorld);rear.lookAt(look);
   // No further than the fog's end (Baixo's view: 1.6 km): past it everything is the fog's colour, and the mirror drew a
   // million triangles of it on a notebook's integrated video.
-  const rearFar=Math.min(inside?MIRROR_FAR:HUD_MIRROR.far,scene.fog?.far??MIRROR_FAR);if(rear.far!==rearFar){rear.far=rearFar;rear.updateProjectionMatrix();}
+  const rearFar=Math.min(inside?MIRROR_FAR:HUD_MIRROR.far[graphics.level]??600,scene.fog?.far??MIRROR_FAR);if(rear.far!==rearFar){rear.far=rearFar;rear.updateProjectionMatrix();}
   const oldShadowUpdate=renderer.shadowMap.autoUpdate;renderer.shadowMap.autoUpdate=false;
   tyreSmoke.material.uniforms.viewport.value=mirrorTarget.height;
-  renderer.setRenderTarget(mirrorTarget);renderer.render(scene,rear);
+  // On screen it is a strip a few dozen pixels tall: specks left out (perf-probe.js smallPicture), the people standing
+  // about, the flags and the soft shadows under the cars too.
+  const leftOut=inside?[]:hideInMirror();smallPicture(rear,mirrorTarget.height,inside?1:2);groundLod?.coarse(rear.position,GroundLod.share(mirrorTarget.height,rear.fov));
+  try{renderer.setRenderTarget(mirrorTarget);renderer.render(scene,rear);}finally{smallPicture();groundLod?.back();for(const o of leftOut)o.visible=true;leftOut.length=0;}
   // The door mirrors look up this picture in the main pass below.
   mirrors.show(inside);if(inside)mirrors.update(camera.position,carBody,rear);
   // The Opala's trunk lid (the Fusca's engine lid) left open stands in the back window: the rear-view mirror gets a
@@ -1868,14 +1969,14 @@ function runFrame(){scene.matrixWorldAutoUpdate=true;const rawDt=clock.update().
   // and keep the picture without it (user, 2026-10-15).
   const owner=fuscaBody.active?fuscaBody.car:model,rearLid=openings.part('rear'),lid=owner&&inside?openings.amount(rearLid):0,lidOnly=lid>.02?showOnly(owner,rearLid):null;
   if(lidOnly){
-   lidMirror??=mirrorTarget.clone();if(lidMirror.width!==mirrorTarget.width||lidMirror.height!==mirrorTarget.height)lidMirror.setSize(mirrorTarget.width,mirrorTarget.height);
+   if(!lidMirror){lidMirror=mirrorTarget.clone();lidMirror.isXRRenderTarget=mirrorTarget.isXRRenderTarget;}if(lidMirror.width!==mirrorTarget.width||lidMirror.height!==mirrorTarget.height)lidMirror.setSize(mirrorTarget.width,mirrorTarget.height);
    owner.visible=true;const fov=rear.fov;if(!fuscaBody.active)rear.fov+=(LID_MIRROR_FOV-fov)*lid;rear.updateProjectionMatrix();
    renderer.setRenderTarget(lidMirror);renderer.render(scene,rear);rear.fov=fov;rear.updateProjectionMatrix();lidOnly();
   }
   cockpit.mirrorMaterial.map=lidOnly?lidMirror.texture:mirrorTarget.texture;fuscaBody.cockpit?.mirrorMap(cockpit.mirrorMaterial.map);
-  renderer.setRenderTarget(null);tyreSmoke.material.uniforms.viewport.value=renderer.domElement.height;
+  renderer.setRenderTarget(null);tyreSmoke.material.uniforms.viewport.value=sceneHeight();
   mirrorFrame=renderedFrame;
-  renderer.shadowMap.autoUpdate=oldShadowUpdate;cockpit.root.visible=cockpitShown;driver.root.visible=true;if(model)model.visible=bodyShown;if(fuscaBody.car)fuscaBody.car.visible=true;
+  renderer.shadowMap.autoUpdate=oldShadowUpdate;cockpit.root.visible=cockpitShown;driver.root.visible=!carBatch.shown;if(model)model.visible=bodyShown;if(fuscaBody.car)fuscaBody.car.visible=true;carBatch.root.visible=carBatch.shown;
  }else if(!hudWanted){mirrors.show(false);if(cockpit){cockpit.mirrorMaterial.map=cockpit.mirrorTarget.texture;fuscaBody.cockpit?.mirrorMap(cockpit.mirrorTarget.texture);}}
  // The cars take the race's reflections back (the car screen's studio lends them its own) and the probe
  // redraws its next faces round the player's car; in the story's paddock the grid's picture would lie.
@@ -1902,21 +2003,23 @@ function runFrame(){scene.matrixWorldAutoUpdate=true;const rawDt=clock.update().
  if(peekView){camera.position.fromArray(peekView[0]);camera.lookAt(...peekView[1]);camera.updateMatrixWorld();}
  perfProbe.enforce();
  // The selfie's shot (selfie.js): that one frame drawn denser, the photo cut from it while the canvas still holds it.
- const raceRatio=renderer.getPixelRatio(),shotRatio=walker?.selfie.pending?walker.selfie.density(raceRatio):raceRatio,sharpShot=shotRatio>raceRatio+.01;
- if(sharpShot){renderer.setPixelRatio(shotRatio);renderer.setSize(innerWidth,innerHeight,false);}
+ const raceRatio=density.scene,shotRatio=walker?.selfie.pending?walker.selfie.density(raceRatio):raceRatio,sharpShot=shotRatio>raceRatio+.01;
+ const raceDensity=()=>{setCanvas(canvasRatio());setSceneRatio(raceRatio);};
+ if(sharpShot){setCanvas(shotRatio);setSceneRatio(shotRatio);}
  // (the Visual screen open at the room's meeting: its studio instead of the track; the meeting over, it closes)
  if(lookInRace&&!meetingWalk())closeCafeLook();
- if(lookInRace){if(sharpShot){renderer.setPixelRatio(raceRatio);renderer.setSize(innerWidth,innerHeight,false);}lookSelect.render(renderer,dt);return;}
+ if(lookInRace){carBatch.back();if(sharpShot)raceDensity();lookSelect.render(renderer,dt);return;}
  cinematic.render(scene,camera,{dt:paused?0:dt,topSpeed:topSpeed(subject.mechanics),mode:smearMode,hazeBase:hazeBase(),dof,roadSmear,smearCars:(graphics.values.motionBlur||roadSmear)&&smearMode!=='still'?ridingCars(watchedCar?.obj??carRoot,subject):null});
+ carBatch.back();
  if(hudMirrorShown)drawHudMirror();
  walker?.selfie.capture(renderer.domElement);
- if(sharpShot){renderer.setPixelRatio(raceRatio);renderer.setSize(innerWidth,innerHeight,false);}
+ if(sharpShot)raceDensity();
 }
 // The player's car went over the rim ('fall': seen from outside, whatever the view) or is back on the track
 // ('back': the view it had, the follow cameras placed afresh, the trails and the smoke cut).
 function playerFall(event){
  if(event==='fall'){if(isInside()){fallMode=mode;setCameraMode('chase');}carAudio.effect('debrisFly',{strength:1});}
- if(event==='back'){if(fallMode){setCameraMode(fallMode);fallMode=null;}driver?.reset();skidMarks.breakTrails();tyreSmoke.reset();followInitialized=false;cameraReturn.reset(performance.now());headLook.yaw=headLook.pitch=0;lookBack.reset();}
+ if(event==='back'){bodywork.forget();if(fallMode){setCameraMode(fallMode);fallMode=null;}driver?.reset();skidMarks.breakTrails();tyreSmoke.reset();followInitialized=false;cameraReturn.reset(performance.now());headLook.yaw=headLook.pitch=0;lookBack.reset();}
 }
 function renderClassification(){
  const rows=[...(immersive.freeOrder??[])];
@@ -2157,15 +2260,19 @@ function renderStoryCareer(){
 const openSettings=setupSettings(()=>{menu(true);showRoster();graphicsPanel.show(preferences.values.graphics);sceneryNotice();},returnToMainMenu);
 // For checks: the graphics in force and what the renderer really uses; set() takes {level, overrides}.
 window.interlagosGraficos={
- info:()=>({...graphics,stored:structuredClone(preferences.values.graphics),pixelRatio:renderer?.getPixelRatio()??null,resolution:{max:resolution.max,min:resolution.min,dynamic:resolution.dynamic,changes:resolution.changes,targetFps:dynamicTarget(),cadence:displayCadence.hz,cadenceMeasured:displayCadence.measured,gpuMs:debugOverlay.frameGpuMs},fpsLimit:frameCap.limit,
+ info:()=>({...graphics,stored:structuredClone(preferences.values.graphics),pixelRatio:renderer?density.scene:null,canvasRatio:renderer?.getPixelRatio()??null,resolution:{max:resolution.max,min:resolution.min,dynamic:resolution.dynamic,changes:resolution.changes,targetFps:dynamicTarget(),cadence:displayCadence.hz,cadenceMeasured:displayCadence.measured,gpuMs:debugOverlay.frameGpuMs},fpsLimit:frameCap.limit,
   shadow:{cast:sun.castShadow,enabled:!!renderer?.shadowMap.enabled,size:sun.shadow.mapSize.x,reach:sun.shadow.camera.right,radius:sun.shadow.radius},fog:scene.fog?[scene.fog.near,scene.fog.far]:null,far:camera.far,
   device:{renderer:device.renderer,tier:device.tier,level:autoLevel(touchDevice,device),reason:autoReason(touchDevice,device),drop:device.drop,ratios:{...device.ratios}},watch:{slow:frameWatch.slow,fired:frameWatch.fired},
-  compiling:!!graphicsCompiling,mirror:cockpit?[cockpit.mirrorTarget.width,cockpit.mirrorTarget.height]:null,cinematic:cinematic?(({look,...rest})=>rest)(cinematic.info()):null,scenery:sceneryBuilt,water:landscape?.waterInfo().realistic??null,debug:debugOverlay.info()}),
+  compiling:!!graphicsCompiling,mirror:cockpit?[cockpit.mirrorTarget.width,cockpit.mirrorTarget.height]:null,cinematic:cinematic?(({look,...rest})=>rest)(cinematic.info()):null,scenery:sceneryBuilt,water:landscape?.waterInfo()?.realistic??null,debug:debugOverlay.info()}),
  set:value=>{preferences.update({graphics:value});applyGraphics();return window.interlagosGraficos.info();},
+ // canvas(ratio, picture): the canvas at so many pixels a point of the screen (none: the level's own), the scene at `picture`.
+ canvas:(ratio,picture=density.scene)=>{setCanvas(ratio??canvasRatio());setSceneRatio(picture);return [renderer.getPixelRatio(),density.scene];},
  // Checks: heavy() acts as a heavy race would (Automático steps down, a level by hand gets the hint); forget() drops the
  // step remembered for this video chip.
  heavy:()=>{frameWatch.fired=true;heavyRace();return window.interlagosGraficos.info();},forget:()=>{device.drop=null;device.ratios={};try{localStorage.removeItem(AUTO_KEY);}catch{}applyGraphics();return window.interlagosGraficos.info();},
  // What the frame costs by part of the scene (perf-probe.js): cost(frames) draw calls and triangles, hide(parts, hidden).
+ // density(ratio): the scene's pixel density at once (as dynamic resolution sets it), for checks and measurements.
+ density:ratio=>{if(ratio)setSceneRatio(ratio);return {scene:density.scene,canvas:renderer.getPixelRatio(),size:cinematic.sceneSize().toArray()};},
  cost:frames=>perfProbe.count(frames),hide:(parts,hidden=true)=>perfProbe.hide(parts,hidden),graph:part=>perfProbe.graph(part),
  // The world left out from inside an enclosed bowl (enclosure): enclosure(false) draws it all the same (a check's A/B).
  enclosure:on=>{if(enclosure&&on!=null)enclosure.on=!!on;return enclosure&&{on:enclosure.on,renders:enclosure.renders,portals:enclosure.portals,world:enclosure.world.length,parts:enclosure.parts.length};},
@@ -2180,8 +2287,8 @@ function holdLightPhoto(){if(!lightPhoto)return;carRoot.updateMatrixWorld();
  // world: from and at in the track's frame (x east, y north, z up), for photos of the scenery away from the car.
  if(lightPhoto.world){const [fx,fy,fz]=lightPhoto.from,[ax,ay,az]=lightPhoto.at;camera.position.set(fx,fz,-fy);camera.up.set(0,1,0);camera.lookAt(lightPhotoAt.set(ax,az,-ay));}else{camera.position.set(...lightPhoto.from).applyMatrix4(carRoot.matrixWorld);camera.up.set(0,1,0);camera.lookAt(lightPhotoAt.set(...lightPhoto.at).applyMatrix4(carRoot.matrixWorld));}camera.fov=lightPhoto.fov??40;camera.updateProjectionMatrix();}
 window.interlagosLuz={
- info:()=>({sun:{intensity:sun.intensity,color:'#'+sun.color.getHexString(),direction:sunDirection.toArray()},fill:skyFill.intensity,fillColor:'#'+skyFill.color.getHexString(),fillGround:'#'+skyFill.groundColor.getHexString(),environment:scene.environmentIntensity,exposure:renderer?.toneMappingExposure??null,box:sunPlacement.info(),car:carShadow.info()}),
- set:({sun:i,sunColor,fill,fillColor,fillGround,environment,exposure,carShadow:look}={})=>{if(i!=null)sun.intensity=i;if(sunColor)sun.color.set(sunColor);if(fill!=null)skyFill.intensity=fill;if(fillColor)skyFill.color.set(fillColor);if(fillGround)skyFill.groundColor.set(fillGround);if(environment!=null)scene.environmentIntensity=environment;if(exposure!=null&&renderer)renderer.toneMappingExposure=exposure;if(look)carShadow.look(look);return window.interlagosLuz.info();},
+ info:()=>({sun:{intensity:sun.intensity,color:'#'+sun.color.getHexString(),direction:sunDirection.toArray()},fill:skyFill.intensity,fillColor:'#'+skyFill.color.getHexString(),fillGround:'#'+skyFill.groundColor.getHexString(),environment:scene.environmentIntensity,exposure:renderer?.toneMappingExposure??null,box:sunPlacement.info(),kept:keptSun?.info()??null,car:carShadow.info()}),
+ set:({sun:i,sunColor,fill,fillColor,fillGround,environment,exposure,carShadow:look,kept}={})=>{if(kept!=null)stillSun.never=!kept;if(i!=null)sun.intensity=i;if(sunColor)sun.color.set(sunColor);if(fill!=null)skyFill.intensity=fill;if(fillColor)skyFill.color.set(fillColor);if(fillGround)skyFill.groundColor.set(fillGround);if(environment!=null)scene.environmentIntensity=environment;if(exposure!=null&&renderer)renderer.toneMappingExposure=exposure;if(look)carShadow.look(look);return window.interlagosLuz.info();},
  photo:pose=>{lightPhoto=pose?{from:pose.from,at:pose.at,fov:pose.fov,world:!!pose.world}:null;if(!pose){followInitialized=false;camera.fov=baseFov(mode,camera.aspect);camera.updateProjectionMatrix();}return !!lightPhoto;}
 };
 // The weather for checks and photos (weather.js): what is in force, set({time, rain}) as the selects do (saved),
@@ -2354,7 +2461,7 @@ if(e.code==='KeyJ')toggleWipers();
  if(arenaMode?.demo&&['KeyW','KeyA','KeyS','KeyD','ArrowUp','ArrowDown','ArrowLeft','ArrowRight'].includes(e.code))arenaMode.stopDemo('VOCÊ ASSUMIU O CARRO');
 });document.addEventListener('keyup',e=>keys.delete(e.code));window.addEventListener('focus',()=>carAudio.setFocused(!document.hidden));window.addEventListener('blur',()=>{carAudio.setFocused(automatic);keys.clear();mobile?.clear();if(!automatic)hold(true);});
 document.addEventListener('visibilitychange',()=>{carAudio.setFocused(!document.hidden&&(automatic||document.hasFocus()));if(document.hidden&&!automatic)hold(true);});
-window.addEventListener('resize',()=>{displayCadence.reset();resolution.max=Math.min(devicePixelRatio,graphics.values.resolution);resolution.min=Math.min(resolution.max,resolutionFloor(graphics.level,touchDevice));if(renderer)renderer.setPixelRatio(Math.min(resolution.max,Math.max(resolution.min,renderer.getPixelRatio())));camera.aspect=innerWidth/innerHeight;camera.updateProjectionMatrix();renderer?.setSize(innerWidth,innerHeight,false);mobile?.clear();if(touchDevice&&innerHeight>innerWidth&&ready)menu(true);});
+window.addEventListener('resize',()=>{displayCadence.reset();resolution.max=Math.min(canvasRatio(),graphics.values.resolution);resolution.min=Math.min(resolution.max,resolutionFloor(graphics.level,touchDevice));camera.aspect=innerWidth/innerHeight;camera.updateProjectionMatrix();if(renderer){renderer.setPixelRatio(canvasRatio());renderer.setSize(innerWidth,innerHeight,false);setSceneRatio(clamp(density.scene,resolution.min,resolution.max));}mobile?.clear();if(touchDevice&&innerHeight>innerWidth&&ready)menu(true);});
 $('orbitButton').onclick=()=>{if(ready)setCameraMode(mode==='orbit'?'chase':'orbit',true);};
 $('cockpitButton').onclick=()=>{if(ready)setCameraMode(mode==='cockpit'?'chase':'cockpit',true);};
 $('skinButton').onclick=cycleLivery;
@@ -2403,7 +2510,7 @@ async function beginRace(restart=false,tour=false,story=preferences.values.immer
  // The story's round (Old Stock 2026) tells the pension which months it pays (story-career.js PENSION_MONTHS).
  if(preferences.values.immersive){immersive.storyRound=championshipRace?.championship.mode==='historia'?championshipRace.round:null;immersive.start();}
  else{if(immersive.active)immersive.disable();reset();setCameraMode(preferences.values.camera);updateCar(1);updateCamera(1);}
- paintCar();
+ paintCar();readyBatch();bodywork.ready();if(!warmedDents){warmedDents=true;bodywork.warm();}
  if(!immersive.active&&!tour&&!circuit.arena&&!historyPending)immersive.beginCountdown();
  startLights();
  sessionStarted=true;automatic=tour&&!immersive.active;pausedRacing=false;menu(false);
@@ -2610,28 +2717,37 @@ $('restartRace').onclick=()=>{if(!roomWanted)beginRace(true);};
 $('settingsRestart').onclick=()=>{if(roomWanted)return;$('settings').close();beginRace(true);};
 $('tour').onclick=()=>{if(roomWanted)return;$('settings').close();beginRace(true,true,false);};$('menuButton').onclick=openSettings;$('camera').onchange=e=>setCameraMode(e.target.value,true);$('livery').onchange=async e=>{preferences.update({livery:e.target.value});if(!ready||!sessionStarted||raceCar!=='99'||raceModel==='fusca')return;try{await setLivery(e.target.value);}catch(err){status('Não foi possível carregar a pintura. Tente novamente.');console.error(err);}};
 // Keep the car and audio session; release the previous circuit before loading another.
+// Every callback made in loadCircuit shares its scope, with all of the race in it (circuit, field, cars, people): one kept
+// by something that outlives the circuit keeps the lot, some 300 MB a change (verificar_troca_pista.py).
 function clearCircuit(){
- explosions=null;circuitExtras=[];farMerges=[];enclosure=null;futebol?.dispose();futebol=null;fallView.stop(camera);
+ explosions=null;circuitExtras=[];farMerges=[];groundLod?.dispose();groundLod=null;enclosure=null;futebol?.dispose();futebol=null;fallView.stop(camera);
  if(arenaMode)mobile?.setHandbrakeHold(false);arenaMode?.dispose();arenaMode=null;arenaScene=null;document.body.classList.remove('arena-mode');if(car)car.world=null;
- action.reset();actionNotice.update(0,null,false);intro.stop();const retired=[];
- if(pitstop){pitstop.reset();pitstop.panel.remove();pitstop.hud.remove();pitstop.walkHud.remove();pitstop.markers.removeFromParent();retired.push(pitstop.markers);pitstop=null;}
+ action.reset();actionNotice.update(0,null,false);intro.stop();trackHistory.forget();bodywork.reset();const retired=[];
+ if(pitstop){pitstop.dispose();pitstop.markers.removeFromParent();retired.push(pitstop.markers);pitstop=null;}
  if(walker){walker.dispose();retired.push(walker.hero);walker=null;walkView=null;}
  camera.clearViewOffset();
  if(immersive){immersive.visual.restoreGraph();immersive.dispose();immersive.visual.damage.removeFromParent();retired.push(immersive.visual.damage);immersive=null;}
  if(car)delete car.condition;
+ standsCrowd=trackside=flags=floods=tvCamera=speedFx=recordTvs=rivalGarages=oldStockMaterial=null;dropFlagField();
+ // (the checks' handles on these extras)
+ for(const extra of [branchScenery,closedRoads,flyingSaucer,pampulhaFauna,pampulhaGuanabara])extra.current=null;window.interlagosTransito=null;
  // The grid's reflection goes with its circuit; the cars wear the sky's map until the next one.
  carReflections?.clearCircuit();
  const keepRoots=new Set([carRoot,ghostCar.root,lineView.root,skidMarks?.mesh,tyreSmoke?.mesh,rain?.root,sun,sun.target,sky?.dome]);
  for(const root of [...scene.children])if(!root.isLight&&!keepRoots.has(root)){scene.remove(root);retired.push(root);}
+ forgetPeople(retired);
+ // The frame's own lists of cars, walls and data, filled again by the next race (in another camera or weather some never were).
+ for(const list of [shadowRoots,lampCars,smearList,smearNear,smearRiders,frameCars,mirrorHidden,shutOut])list.length=0;followObstacles=hazeData=null;if(mapBase)mapBase.data=null;
  const collect=roots=>{const geometries=new Set(),materials=new Set(),textures=new Set();for(const root of roots)root?.traverse(o=>{if(o.geometry)geometries.add(o.geometry);for(const m of o.material?(Array.isArray(o.material)?o.material:[o.material]):[]){materials.add(m);for(const value of Object.values(m))if(value?.isTexture)textures.add(value);}});return {geometries,materials,textures};};
  const keep=collect([...keepRoots]),old=collect(retired);
  for(const texture of carReflections?.textures()??[])keep.textures.add(texture);
- for(const root of retired)root.traverse(o=>{if(o.isInstancedMesh)o.dispose();});
+ // (A person's bones are a small picture on the graphics card too, which three.js frees only when asked: some 28 a change.)
+ for(const root of retired)root.traverse(o=>{if(o.isInstancedMesh)o.dispose();o.skeleton?.dispose();});
  if(roadSurface){old.materials.add(roadSurface.material);for(const value of Object.values(roadSurface.material))if(value?.isTexture)old.textures.add(value);}
  for(const key of ['geometries','materials','textures'])for(const resource of old[key])if(!keep[key].has(resource))resource.dispose();
- for(const proxy of cameraObstacles)if(!old.geometries.has(proxy.geometry))proxy.geometry.dispose();cameraObstacles.length=0;
+ for(const proxy of cameraObstacles)if(!old.geometries.has(proxy.geometry))proxy.geometry.dispose();cameraObstacles.length=0;forgetWalls(cameraObstacles);
  landscapeField?.texture.dispose();landscapeField=null;landscape?.dispose();landscape=null;
- roadSurface=null;roadRails=null;roadCurbs=null;loadedCircuit=null;raceResults.mode=null;raceResults.snapshot=null;raceResults.root.hidden=true;renderer?.renderLists.dispose();
+ roadSurface=null;roadRails=null;roadCurbs=null;loadedCircuit=null;mirrorSkip=null;stillSun.movers=null;if(keptSun){keptSun.roots.length=keptSun.over.children.length=0;keptSun.stale=true;}raceResults.mode=null;raceResults.snapshot=null;raceResults.root.hidden=true;renderer?.renderLists.dispose();
  if(skidMarks){skidMarks.breakTrails();skidMarks.count=skidMarks.total=skidMarks.cursor=0;skidMarks.geometry.setDrawRange(0,0);}
  tyreSmoke?.reset();lakeContact=null;treeField=null;accumulator=0;followInitialized=false;
  window.interlagos={ready:false,audioInfo:()=>carAudio.info()};
@@ -2662,7 +2778,7 @@ async function loadCircuit(){
  // The circuit's ground and far relief, with the rest of its still scenery out of sight from inside an enclosed bowl.
  const world=[];
  if(!driver){driver=await createDriver(cockpit);carBody.add(driver.root);}
- terrainTextures??=await loadTerrainTextures(renderer);landscapeField=buildTrackField(data);let standTops=[];tyreSmoke.soft=null;smearRiders.length=0;releaseWakeCars();
+ [terrainTextures]=await Promise.all([terrainTextures??loadTerrainTextures(renderer),loadTownTextures(renderer,{small:scenery.mobile})]);landscapeField=buildTrackField(data);let standTops=[];tyreSmoke.soft=null;smearRiders.length=0;releaseWakeCars();
  if(circuit.id==='curvelo'){
   const groundMaterial=terrainMaterial(terrainTextures,landscapeField,{mobile:scenery.mobile});groundMaterial.userData.terrain=true;
   standTops=flattenStatic(createCurveloScene(data,roadSurface,{groundMaterial,gravelMap:terrainTextures.gravel}));
@@ -2672,7 +2788,7 @@ async function loadCircuit(){
   // (drift-arena-mode.js). No woods, no rails, no trackside: the stadium is all there is.
   arenaScene=await createArenaScene({renderer,roadSurface,textures:terrainTextures,mobile:scenery.mobile});
   scene.add(arenaScene.root);cameraObstacles.push(...arenaScene.obstacles);standTops=arenaScene.crowdSteps;
-  landscape=arenaLandscape();
+  landscape=arenaLandscape({trees:arenaScene.trees,mobile:scenery.mobile,lod:scenery.lod,lean:sceneryLevel==='basico'});
  }else if(data.scenery){
   // Cascavel, ECPA: terrain, asphalt and gantry from the open-data track file (open-circuit.js);
   // woods from the land-cover grid and the real building footprints (landscape.js).
@@ -2726,7 +2842,7 @@ async function loadCircuit(){
   // (landscape.js LAND_CITY, from the city map).
   if(cityMap){const city={mobile:scenery.mobile,lean:sceneryLevel==='basico',ground:groundAt,map:cityMap};circuitExtras.push(...await Promise.all([createCityBuildings(data,city),createCityStreets(data,city),createStreetClosures(data,city),createCityFurniture(data,city),createBeiraMar(data,city),createCityLife(data,city),createCityTraffic(data,city),createCityRace(data,city)]));}
   for(const extra of circuitExtras){scene.add(extra.root);if(extra.obstacles)cameraObstacles.push(...extra.obstacles);}
-  landscape=createLandscape({data,field:landscapeField,ground:(x,y)=>groundHeight(data.terrain,groundFit.heights,x,y),cover:data.scenery.cover,buildings:data.scenery.city?.buildings?null:data.scenery.buildings,city:cityMap,cityAngle:data.meta.city_angle??Math.PI/2,mobile:scenery.mobile,density:scenery.density,lod:scenery.lod,lean:sceneryLevel==='basico',style:'urban'});
+  landscape=createLandscape({data,field:landscapeField,ground:(x,y)=>groundHeight(data.terrain,groundFit.heights,x,y),farGround:far?.heightAt,cover:data.scenery.cover,buildings:data.scenery.city?.buildings?null:data.scenery.buildings,city:cityMap,cityAngle:data.meta.city_angle??Math.PI/2,mobile:scenery.mobile,density:scenery.density,lod:scenery.lod,lean:sceneryLevel==='basico',style:'urban'});
   // The trees the land cover put where a landmark's yard or apron is (floripa-landmarks.js) go.
   for(const extra of circuitExtras)if(extra.clearings)landscape.clearAround(extra.clearings);
   // An extra's own woods (pampulha-parques.js: the Parque Ecológico's) grow as the landscape's trees, in its blocks.
@@ -2759,7 +2875,7 @@ async function loadCircuit(){
   Object.assign(landscape.stats,{ground:groundFit.stats,stands:stands.stats,legacyStands});
  }
  scene.add(landscape.root);
- const crowd=createCrowd(standTops,{mobile:scenery.mobile,lean:sceneryLevel==='basico'});standsCrowd=crowd;scene.add(crowd.root);fixed.push(crowd.root);landscape.stats.fans=crowd.count;
+ crowdTextures??=await loadCrowdTextures(renderer);const crowd=createCrowd(standTops,{mobile:scenery.mobile,lean:sceneryLevel==='basico',textures:crowdTextures});standsCrowd=crowd;scene.add(crowd.root);fixed.push(crowd.root);landscape.stats.fans=crowd.count;
  // The fans standing on a city's sidewalks are in the way of a car out in the city (meta.roam).
  if(data.meta.roam)landscape.stats.fanSolids=addRoamSolids(data,crowd.standing);await ensureCarModel();await fuscaWanted();
  if(circuit.arena){roadRails={root:new THREE.Group(),rails:null,setQuality(){}};roadCurbs=new THREE.Group();roadCurbs.userData.setQuality=()=>{};}
@@ -2800,9 +2916,11 @@ async function loadCircuit(){
   const within=(root,name)=>root?.getObjectByName(name)?.children??[],named=(root,name)=>root?.children.filter(o=>o.name===name)??[];
   for(const [pieces,cell] of [[within(roadRails?.root,'Muro_concreto_trechos'),1200],[within(roadRails?.root,'Alambrado_trechos'),1800],[within(roadRails?.root,'Postes_alambrado_trechos'),1800],
    [named(trackside.root,'Faixas_nos_guardrails'),1800],[wide.flatMap(root=>within(root,'Terreno_ANADEM')),1200],
-   [within(landscape.root,'Casas'),1800],[within(landscape.root,'Casas_laje'),1800],[within(landscape.root,'Predios'),2700],[within(landscape.root,'Predios_redondos'),2700],
-   [within(landscape.root,'Horizonte_casas'),4400],[within(landscape.root,'Horizonte_cidade'),4500]])
+  ])
    if(pieces.length>1)farMerges.push(farMerge(pieces,{cell,gap:FAR_MERGE_GAP}));
+  // (the merged ground pieces too: they stand beside the others by now)
+  const ground=[...scene.children.filter(o=>o.isMesh&&o.material.userData?.terrain),...wide.flatMap(root=>within(root,'Terreno_ANADEM'))],field=landscapeField;
+  groundLod=new GroundLod(ground,{step:data.terrain.step,keep:(x,z)=>{const c=field.cell(x,-z);return c>=0&&field.edge[c]<30;}});
   for(const root of [landscape.root,...wide,roadRails?.root,trackside.root])cullBoxes(root);
  }
  speedFx=createSpeedEffects({smoke:tyreSmoke,level:graphics.values.speedEffects});scene.add(speedFx.root);speedFx.motes.setSun(sunDirection);
@@ -2820,7 +2938,7 @@ async function loadCircuit(){
   raceSeconds:()=>(immersive?.laps??3)*circuit.length/40,inside:()=>mode==='cockpit'});
   circuitExtras.push(saucer);scene.add(saucer.root);}
  restBodyPose();
- carLivery.clear();
+ carLivery.clear();bodywork.reset();
  immersive=new ImmersiveMode({scene,carRoot,car,data,driver,rivalTemplate:model,skidMarks,layout:pitLayout,obstacles:cameraObstacles,setView:setCameraMode,getView:()=>mode,playerView:()=>preferences.values.camera,resetVehicle:()=>reset(),releaseMouse:()=>{keys.clear();mobile?.clear();if(document.pointerLockElement)document.exitPointerLock();},onNormal:()=>{storyRound=null;onlineKind='corrida';onlineRaceId++;chooseImmersive(false);reset();menu(true);},
   // The start always finds the handbrake down: A (Space) pressed to skip the opening, in the 3-2-1 or in the
   // story paddock pulled it, and the car would sit there at the green light.
@@ -2866,10 +2984,13 @@ async function loadCircuit(){
   wardrobe:()=>openVisual('cafe')});
  futebol?.attach(walker);
  syncDamage(true);
+ // Dents: the new field's, none yet; Box 99 beats out what it mends (race-bodywork.js).
+ immersive.bodywork=bodywork;bodywork.reset();immersive.parts.puff=(x,y,z,from,strength)=>tyreSmoke.puffDust(x,y,z,from,strength,true,.55);
+ if(pitstop)pitstop.onMended=done=>{const {condition,service}=pitstop;bodywork.mend(done,MEND_POINTS,!service.jobs.length&&!service.queue.length&&(!condition.enabled||Object.values(condition.quality).every(q=>q>.95)));};
  if(circuit.arena){
   arenaMode=new ArenaMode({scene,view:$('view'),textures:terrainTextures,mobile:scenery.mobile,storage:pilotStorage(),stadium:arenaScene,pilot:()=>immersive?.pilotName||typedPilot(),
    sound:(name,options)=>carAudio.effect(name,options),onPause:arenaPause});
-  arenaMode.attach(car);document.body.classList.add('arena-mode');mobile?.setHandbrakeHold(true);
+  arenaMode.fresh=()=>bodywork.forget();arenaMode.attach(car);document.body.classList.add('arena-mode');mobile?.setHandbrakeHold(true);
  }
  landscape.setRealisticWater(graphics.values.water==='realista');
  const kleber=immersive.visual.rivals.find(o=>o.userData.entry.number==='70');
@@ -2878,23 +2999,27 @@ async function loadCircuit(){
  for(const decal of immersive.visual.doorStickers(kleber,oldStockMaterial))decal.name='OldStock_no_Opala70';
  showRoster();
  // The rivals' headlights and tail lamps light the asphalt, the kerbs, the rails and the ground (headlights.js).
- scene.traverse(o=>{if(o.isMesh)for(const m of [o.material].flat())if(m&&(/^(Asfalto_PBR_circuito_v5|Zebra_pintada|Aco_galvanizado)$/.test(m.name)||m.userData?.terrain))lampPatch(m);});
+ scene.traverse(o=>{if(o.isMesh)for(const m of [o.material].flat())if(m&&(/^(Asfalto_PBR_circuito_v5|Asfalto_escape|Brita|Zebra_pintada|Aco_galvanizado)$/.test(m.name)||m.userData?.terrain))lampPatch(m);});
  // Compile the new programs while the loading label is still shown, instead of
  // freezing the first race frame (D3D shader compilation is slow on Windows).
  carShadow.compile(renderer,[carRoot,...immersive.visual.rivals.slice(0,1)]);
  // The cars wear the race's reflections while they compile (a probe's map means other programs); the
  // circuit seen from its grid (Pista) is drawn at the first race frame, once the track shows (car-reflections.js).
+ // The sky's photograph (asked for with the weather above) in before the race shows; a slow line starts under the drawn one.
+ await sky.ready();
  carReflections.useRaceMap();await carReflections.compile(scene);
  // The cabin's batched copy for the outside views (cockpit.js outsideBatch) is built now, so its programs compile here.
- updateCar(1);updateCamera(1);cockpit.outsideBatch();landscape.revealWaves(true);try{await cinematic.compile(scene,camera);await landscape.compileWater(renderer,scene,camera);}catch(err){console.warn(err);}finally{landscape.revealWaves(false);}
- ready=true;loadedCircuit=circuit.id;sceneryBuilt=sceneryLevel;mirrorPrograms=null;setCameraMode(preferences.values.camera);$('skinButton').disabled=false;updateCar(1);cockpit.update(car,0);driver.update(car,0);updateCamera(1);cameraHint();hud();$('start').disabled=false;
+ updateCar(1);updateCamera(1);cockpit.outsideBatch();driver.update(car,0);batchCar();landscape.revealWaves(true);try{await cinematic.compile(scene,camera);await landscape.compileWater(renderer,scene,camera);keptSun.prepare();await sendAhead(renderer,[carBody,...(immersive?.visual?.rivals??[]).flatMap(r=>[r,r.userData.detail]),...sceneryAhead()]);rehearseCockpit();}catch(err){console.warn(err);}finally{landscape.revealWaves(false);}
+ ready=true;loadedCircuit=circuit.id;sceneryBuilt=sceneryLevel;setCameraMode(preferences.values.camera);$('skinButton').disabled=false;updateCar(1);cockpit.update(car,0);driver.update(car,0);updateCamera(1);cameraHint();hud();$('start').disabled=false;
  window.interlagos={ready:true,circuit:circuit.id,car,explosionInfo:()=>explosions?.info()??null,garagesInfo:()=>rivalGarages?.info()??null,peek:(from,to)=>{peekView=from?[from,to]:null;return true;},pitStops:()=>immersive?.field.pitStops().map(({car,...s})=>s)??[],fallInfo:()=>({timeScale:fallView.timeScale,active:fallView.active,shot:!!fallView.shot,sight:fallInSight(fallView,car,camera)}),renderAhead,telemetry:()=>car.telemetry(),setLivery,reset:()=>reset(),reposition:index=>{car.reset(index);driver.reset();skidMarks.breakTrails();tyreSmoke.reset();carAudio.reset();cockpit.resetPhone();updateCar(1);updateCamera(1);},setTour:value=>{if(immersive.active)return;automatic=value;menu(false);},
   immersiveInfo:()=>immersive.info(),pitInfo:()=>pitstop?.info()??null,walkInfo:()=>walker?.info()??null,walker:()=>walker,futebolInfo:()=>futebol?.info()??null,futebol:()=>futebol,
-  audioInfo:()=>carAudio.info(),mobileInfo:()=>({enabled:touchDevice,steering:mobile?.steering??0,throttle:mobile?.throttle??0,brake:mobile?.brake??0,pressed:[...(mobile?.pressed??[])],pixelRatio:renderer.getPixelRatio()}),gamepadInfo:()=>({connected:gamepad.connected,name:gamepad.connected?gamepad.name:'',steering:gamepad.steering,throttle:gamepad.throttle,brake:gamepad.brake,held:[...gamepad.held.keys()],pressing:[...gamepad.held.values()],place:padPlace(),rumble:gamepad.rumble,curve:gamepad.curve,gear:car?.gear??null,autoHold:autoShift.gear}),
+  audioInfo:()=>carAudio.info(),mobileInfo:()=>({enabled:touchDevice,steering:mobile?.steering??0,throttle:mobile?.throttle??0,brake:mobile?.brake??0,pressed:[...(mobile?.pressed??[])],pixelRatio:density.scene}),gamepadInfo:()=>({connected:gamepad.connected,name:gamepad.connected?gamepad.name:'',steering:gamepad.steering,throttle:gamepad.throttle,brake:gamepad.brake,held:[...gamepad.held.keys()],pressing:[...gamepad.held.values()],place:padPlace(),rumble:gamepad.rumble,curve:gamepad.curve,gear:car?.gear??null,autoHold:autoShift.gear}),
   cinematicInfo:()=>({...cinematic.info(),adaptation:cinematic.adaptation()}),tvInfo:()=>tvCamera.info(),tvCamera:()=>tvCamera,introInfo:()=>intro.info(),skipIntro:()=>intro.stop(),setCinematic:level=>cinematic.setLevel(level),cinematicLook:patch=>Object.assign(cinematic.look,patch||{}),
   skidInfo:()=>skidMarks.info(),smokeInfo:()=>tyreSmoke.info(),sceneryInfo:()=>({...landscape.stats,sky:sky.info()}),waterInfo:()=>landscape.waterInfo(),lakeInfo:()=>lakeContact?.info()??null,treeInfo:()=>treeField?.info()??null,tumbleInfo,waterAt:(x,y)=>landscape.water.at(x,y),
   structureInfo:()=>({revision:'v04_fechamentos',parts:carStructure.children.length,visible:carStructure.visible}),
-  openingsInfo:()=>openings.info(),holdOpening:(name,on=true)=>openings.hold(name,'teste',on),
+  groundInfo:on=>{if(groundLod&&on!==undefined)groundLod.off=!on;return groundLod?.info()??null;},batchInfo:on=>{if(on!==undefined)carBatch.off=!on;return carBatch.info();},
+  // The dents: what they cost and hold; dent(blow, rival) makes one by hand (car-dents.js Bodywork.add), rival: its place in the field.
+  dentInfo:(k=0)=>bodywork.info(k),debrisInfo:()=>immersive?.parts.info()??null,dent:(blow,rival=null)=>{const c=rival===null?car:immersive.rivals[rival]?.car,field=c&&bodywork.hit(c,{speed:8,slide:0,kind:'wall',point:[2.3,.5,0],normal:[-1,0,0],...blow});return field?{most:field.bake().most,depth:field.depth}:null;},undent:()=>bodywork.reset(),raceCars:()=>[car,...(immersive?.rivals??[]).map(r=>r.car)],openingsInfo:()=>openings.info(),holdOpening:(name,on=true)=>openings.hold(name,'teste',on),
   // materials: those shown on the rival (whatever its distance detail), numbers: its own number decals.
   rivalParts:()=>{const rival=immersive.visual.rivals[0],names=[],shown=new Set();let meshes=0;rival?.traverse(o=>{names.push(o.name);if(!o.isMesh)return;meshes++;let seen=true;for(let q=o;q&&q!==rival;q=q.parent)if(!q.visible&&q!==rival.userData.detail)seen=false;if(seen)for(const m of [o.material].flat())shown.add(m.name);});return {motor:names.includes('Motor_CONJUNTO'),tanque:names.includes('Tanque_combustivel_CONJUNTO'),meshes,materials:[...shown],numbers:names.filter(n=>n.startsWith('Numero_')).length};},
   driverInfo:()=>driver.info(),

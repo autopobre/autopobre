@@ -16,7 +16,7 @@ const LEVEL_TEXT={
 const NEEDS=[['ao',v=>v.post==='full','Só no visual de cinema Completo.'],['lens',v=>v.post==='full','Só no visual de cinema Completo.'],['motionBlur',v=>v.post!=='off','Desligado no visual Simples.'],['targetFps',v=>v.dynamicResolution,'Ligue a resolução dinâmica para usar esta meta.']];
 const element=(tag,props={},...children)=>{const e=Object.assign(document.createElement(tag),props);e.append(...children);return e;};
 export class GraphicsPanel {
- constructor({root,touch=false,device=null,graphics,onChange,onApply=()=>{},screen=()=>({width:innerWidth,height:innerHeight,ratio:devicePixelRatio||1})}){
+ constructor({root,touch=false,device=null,graphics,onChange,onApply=()=>{},screen=()=>({width:innerWidth,height:innerHeight,ratio:devicePixelRatio||1,own:devicePixelRatio||1})}){
   this.root=root;this.touch=touch;this.device=device;this.onChange=onChange;this.screen=screen;this.graphics=graphics;
   this.levels=root.querySelector('#graphicsLevels');this.summary=root.querySelector('#graphicsSummary');this.restore=root.querySelector('#graphicsRestore');
   this.cards=new Map();this.selects=new Map();
@@ -54,17 +54,18 @@ export class GraphicsPanel {
  }
  // Under the picked level's name: "Neste computador: detectamos vídeo integrado."
  autoText(){return `Neste ${this.touch?'celular':'computador'}: ${autoReason(this.touch,this.device)}.`;}
- // The pixel ratio this screen really draws at for a density setting (never above the screen's own).
- drawn(value){return Math.min(value,this.screen().ratio);}
+ // The pixel ratio this screen really draws at for a density setting: never above the screen's own, nor what the level's
+ // canvas holds (screen(level): {width, height, ratio: the most drawn, own: the screen's}).
+ drawn(value){return Math.min(value,this.screen(this.shown).ratio);}
  optionValue(key,text){return GRAPHICS_OPTIONS[key].choices.find(([v])=>String(v)===text)?.[0];}
  change(graphics){this.onChange(graphics);}
- // The densities this screen tells apart, each with the picture size it gives; the ones past the
- // screen's own pixels collapse into one "nativa" choice.
+ // The densities this screen tells apart, each with the picture size it gives; the ones past the most it draws collapse
+ // into one, "nativa" when that is the screen's own pixels.
  resolutionChoices(){
-  const {width,height}=this.screen(),seen=new Set(),list=[];
+  const {width,height,own}=this.screen(this.shown),seen=new Set(),list=[];
   for(const [value,label] of GRAPHICS_OPTIONS.resolution.choices){
    const ratio=this.drawn(value);if(seen.has(ratio))continue;seen.add(ratio);
-   list.push([value,`${label} · ${Math.round(width*ratio)}×${Math.round(height*ratio)}${ratio===this.screen().ratio?' (nativa)':''}`]);
+   list.push([value,`${label} · ${Math.round(width*ratio)}×${Math.round(height*ratio)}${ratio===own?' (nativa)':''}`]);
   }
   return list;
  }
@@ -79,7 +80,7 @@ export class GraphicsPanel {
  // While the new look's shaders compile (main.js precompileGraphics) the picture holds.
  busy(on){this.root.classList.toggle('graphics-busy',on);if(on)this.summary.textContent='Preparando o novo visual: a imagem volta em instantes.';else this.show(this.graphics);}
  show(graphics){
-  this.graphics=graphics;const state=resolveGraphics(graphics,{touch:this.touch,device:this.device}),values=state.values;
+  this.graphics=graphics;const state=resolveGraphics(graphics,{touch:this.touch,device:this.device}),values=state.values;this.shown=state.level;
   const autoCard=this.cards.get('auto'),autoSmall=autoCard.querySelector('small'),autoText=this.autoText(),picked=`→ ${GRAPHICS_LEVEL_NAMES[state.level]}`;
   if(autoSmall.textContent!==autoText)autoSmall.textContent=autoText;
   const autoPicked=autoCard.querySelector('.graphics-picked');if(autoPicked.textContent!==picked)autoPicked.textContent=picked;

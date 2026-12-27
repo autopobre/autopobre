@@ -1,4 +1,6 @@
-"""Coarse grain of the race asphalt: a tileable map that keeps its contrast far from the camera.
+"""(Retired 2026-12-26: the game now draws asfalto_v4.jpg, from gerar_chao.py.)
+
+Coarse grain of the race asphalt: a tileable map that keeps its contrast far from the camera.
 
 The scanned asphalt (asfalto_*_v3, 2 m per tile) holds its detail at the millimetre scale, so its
 mipmaps fade to a flat grey a few metres ahead of the car and the road reads as smooth paint at

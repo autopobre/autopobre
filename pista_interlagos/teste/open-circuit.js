@@ -4,7 +4,7 @@ import {TestCar} from './physics.js';
 import {terrainMaterial,structureMaterial} from './landscape.js';
 import {RIVAL_ROSTER,GRID_ROW_SPACING,GRID_START_BACK} from './race-roster.js';
 import {canvasTexture} from './pit-textures.js';
-import {gantryPosts,groundHeight} from './track-clearance.js';
+import {gantryPosts,groundHeight,smoothBankNormals} from './track-clearance.js';
 import {cliffShownHeights,createCliff} from './cliff-scenery.js';
 import {splitByCells} from './perf-probe.js';
 import {lakeCells,lakeCutNodes} from './sea-water.js';
@@ -38,7 +38,7 @@ export function terrainMesh(data,heights,material){
  for(let j=0;j<ny;j++)for(let i=0;i<nx;i++){const g=j*nx+i;positions.set([x0+i*step,heights[g],-(y0+j*step)],g*3);uvs.set([i/(nx-1),j/(ny-1)],g*2);}
  let n=0;
  for(let j=0;j<ny-1;j++)for(let i=0;i<nx-1;i++){const a=j*nx+i,b=a+1,c=a+nx+1,d=a+nx;index[n++]=a;index[n++]=b;index[n++]=c;index[n++]=a;index[n++]=c;index[n++]=d;}
- const geometry=new THREE.BufferGeometry();geometry.setAttribute('position',new THREE.BufferAttribute(positions,3));geometry.setAttribute('uv',new THREE.BufferAttribute(uvs,2));geometry.setIndex(new THREE.BufferAttribute(index,1));geometry.computeVertexNormals();
+ const geometry=new THREE.BufferGeometry();geometry.setAttribute('position',new THREE.BufferAttribute(positions,3));geometry.setAttribute('uv',new THREE.BufferAttribute(uvs,2));geometry.setIndex(new THREE.BufferAttribute(index,1));geometry.computeVertexNormals();smoothBankNormals(geometry,t);
  // A coastal circuit (meta.sea_level_m, sea-water.js): the bed under the sea's opaque plane is never seen, so its
  // triangles (all three corners half a metre under the surface) are left out, and with them their shading (the normals
  // were worked out with them: the shore's look stays). On a lake (meta.lake, sea-water.js lakeCells) only the lake's own:

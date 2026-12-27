@@ -40,7 +40,7 @@ import {Room,roomParams,roomAddress,savedInvite,dropInvite} from './net-room.js'
 import {ServerLink,ROOM_SERVER,LOCAL_SERVER} from './net-link.js';
 import {RoomChat} from './multiplayer-chat.js';
 import {Standings,humanStandings} from './multiplayer-standings.js';
-import {RemoteCar,packCar,readCar} from './net-cars.js';
+import {RemoteCar,packCar,readCar,BlowTeller,BlowGate} from './net-cars.js';
 import {GuestRaceState} from './net-verify.js';
 import {PLAYER_ENTRY,carEntry} from './race-roster.js';
 import {TOW_ARRIVE,faintedInput,inTheWay} from './race-field.js';
@@ -277,7 +277,7 @@ export class Multiplayer {
  // race is the full grid (seat = roster index): Treino solo, 1x1, the recon lap and the story stay
  // this window's own.
  plan(immersive){
-  this.clearPeople();this.extras.clear();this.parked=false;this.flagAt=null;this.met=false;this.ended=this.endAsked=false;this.endAsk=this.firstFlagAt=null;if(this.immersive)this.immersive.visual.hideOwn=false;
+  this.clearPeople();this.extras.clear();this.gates?.clear();this.blows=null;this.parked=false;this.flagAt=null;this.met=false;this.ended=this.endAsked=false;this.endAsk=this.firstFlagAt=null;if(this.immersive)this.immersive.visual.hideOwn=false;
   this.phase='lobby';this.holding=false;this.finishedAt=null;this.autopilotOn=false;this.cut=null;this.reclaiming=null;this.lost=false;this.pause=null;this.raced=new Set();this.clearStops();
   const room=this.room,field=immersive.field;
   this.race=room.role==='host'?this.game.fullGrid()?room.planRace({circuit:this.game.session().circuit,laps:immersive.laps,ace:!!field.ace,level:field.level,retirements:field.retirements!==false,ghosts:this.params.ghosts,watch:!!this.watching,...this.game.weather?.()}):null
@@ -620,13 +620,20 @@ export class Multiplayer {
   if(remote.waiting)remote.verify.rebase(r,field.time);
   const checked=remote.verify.receive(state,field.time,{running:(this.phase==='racing'||this.phase==='finished')&&!this.pause&&!(this.immersive.freeCountdown>0),parking:remote.verify.finished?this.parkingSpotOf(seat.number):null});
   if(!checked)return;
+  this.heardBlow(seat.number,remote,m.ba);
   // (a pilot back in its car takes the wheel with its first state: remote)
   if(remote.receive(checked.state,{age:Math.min(m.lat,.35),seq:m.seq,raw:checked.raw})&&remote.waiting)this.handOver(remote.waiting,remote);
  }
  heardField(m){
   if(this.phase==='lobby'||m.race!==this.race?.id)return;const me=this.myNumber();
   // (this window's own car, as the host has it: where it is taken back after a cut)
-  for(const [number,age,values,extra] of m.cars){if(extra?.g)(this.hostGhosts??=new Map()).set(number,clock());if(number===me){const state=this.cut&&readCar(values);if(state)this.cut.mine={state,at:clock()};continue;}const state=readCar(values);if(state)this.remotes.get(number)?.receive(state,{age:age+this.room.latency,seq:m.seq,raw:values});this.heardExtra(number,extra?.pe,extra?.ab);}
+  for(const [number,age,values,extra] of m.cars){if(extra?.g)(this.hostGhosts??=new Map()).set(number,clock());if(number===me){const state=this.cut&&readCar(values);if(state)this.cut.mine={state,at:clock()};continue;}const state=readCar(values),remote=this.remotes.get(number);if(state)remote?.receive(state,{age:age+this.room.latency,seq:m.seq,raw:values});this.heardBlow(number,remote,extra?.ba);this.heardExtra(number,extra?.pe,extra?.ab);}
+ }
+ // A blow told with a car's state (net-cars.js BlowTeller): it dents here, and sheds its pieces, as in the window that
+ // steps it (immersive-mode.js onStep). The host tells the others in its turn (send).
+ heardBlow(number,remote,values){
+  if(!values||!remote)return;const gates=this.gates??=new Map();if(!gates.has(number))gates.set(number,new BlowGate());
+  const b=gates.get(number).take(values,clock(),remote.fast);if(b)remote.hit(b);
  }
  // Every frame (main.js), paused or not: the room's clockwork, this window's car on the wire.
  frame(dt){
@@ -705,7 +712,8 @@ export class Multiplayer {
   const immersive=this.immersive,car=immersive.car,room=this.room,command=this.game.command()??{},L=immersive.data.meta.reconstructed_xy_m,still=paused||this.holding||!!this.pause;
   const progress=Math.min(immersive.freePlayerProgress,car.laps*L+car.surface.s+immersive.field.gridLeadIn);
   const mine=packCar(car,{progress,finished:immersive.freeFinished,finishTime:immersive.finishTime,brake:command.brake??0,throttle:command.throttle??0,still});this.seq++;
-  const extra=this.ownExtra();
+  // (the blows of the cars this window steps, and on the host those it heard of: race-bodywork.js notes them)
+  const now=clock(),blows=this.blows??=new BlowTeller(),blow=blows.word(car,now),extra=blow?{...this.ownExtra(),ba:blow}:this.ownExtra();if(immersive.bodywork)immersive.bodywork.told=blows;
   if(room.role==='guest'){if(!this.cut&&!this.lost)room.sendState(mine,this.seq,extra);return;}
   // The host relays a guest's checked state, with its age; the rest it drives.
   // (with each human's extras: the host's own, and each guest's as its window last told)
@@ -713,8 +721,8 @@ export class Multiplayer {
   for(const r of immersive.field.rivals){
    const remote=r.puppet?this.remotes.get(r.seat):null;
    // (a human's car the host sees through: g, on top of its extras; one left without its pilot too)
-   const ghost=this.ghostWord(r.seat??r.entry.number),fresh=remote?.raw?this.freshExtra(r.seat):null,more=ghost?{...(fresh??{}),g:1}:fresh;
-   cars.push(remote?.raw?[r.seat,Math.min(remote.age,5),remote.raw,...(more?[more]:[])]:[r.entry.number,0,packCar(r.car,{progress:r.progress,finished:r.finished,retired:!!r.retired,finishTime:r.finishTime,brake:r.input?.brake??0,throttle:r.input?.throttle??0,still}),...(ghost?[{g:1}]:[])]);
+   const ghost=this.ghostWord(r.seat??r.entry.number),fresh=remote?.raw?this.freshExtra(r.seat):null,ba=blows.word(r.car,now),more=ghost||ba?{...fresh,...(ghost&&{g:1}),...(ba&&{ba})}:fresh;
+   cars.push(remote?.raw?[r.seat,Math.min(remote.age,5),remote.raw,...(more?[more]:[])]:[r.entry.number,0,packCar(r.car,{progress:r.progress,finished:r.finished,retired:!!r.retired,finishTime:r.finishTime,brake:r.input?.brake??0,throttle:r.input?.throttle??0,still}),...(more?[more]:[])]);
   }
   room.sendSnapshot(cars,this.seq);
  }

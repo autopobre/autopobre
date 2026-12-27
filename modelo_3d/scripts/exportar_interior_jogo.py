@@ -1,6 +1,6 @@
 """Export the game's cockpit interior (pista_interlagos/teste/cockpit*.js) to a GLB for Blender, without touching the game.
 
-Needs a Python with Playwright (the project's browser checks use the venv in %TEMP%\\pwv) and Edge. Usage, from the project root:
+Needs a Python with Playwright (the project's browser checks use apps/venv_apps, next to the project) and Edge. Usage, from the project root:
  python modelo_3d/scripts/exportar_interior_jogo.py [saida.glb]
 
 A private static server maps /teste/ to pista_interlagos/teste/ and serves the export page from memory; the game
@@ -95,6 +95,8 @@ class Handler(http.server.SimpleHTTPRequestHandler):
   self.send_response(200);self.send_header('Content-Length','0');self.end_headers()
 
 def main():
+ sys.path.insert(0,str(R/'pista_interlagos/scripts'))
+ import browser_config  # noqa: F401  Edge without its Windows sign-in (it locks the account)
  from playwright.sync_api import sync_playwright
  server=http.server.ThreadingHTTPServer(('127.0.0.1',0),Handler);threading.Thread(target=server.serve_forever,daemon=True).start()
  url=f'http://127.0.0.1:{server.server_port}/teste/export.html'

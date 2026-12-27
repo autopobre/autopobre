@@ -7,7 +7,9 @@ import * as THREE from '../teste/node_modules/three/build/three.module.js';
 import {TestCar,guardrailClearance,guardrailSections} from '../teste/physics.js';
 import {fitGround,groundHeight,standLayout,standPoint,roofHeight,sceneryBands,bandClearance,STAND} from '../teste/track-clearance.js';
 import {billboardSpots,BOARD_CLEARANCE} from '../teste/track-surface.js';
-import {buildTrackField,createCrowd,crowdNear} from '../teste/landscape.js';
+import {buildTrackField} from '../teste/landscape.js';
+import {createCrowd} from '../teste/crowd.js';
+import {FIGURES,ATLAS_SIZE} from '../teste/crowd-figures.js';
 import {VIEW_DISTANCES} from '../teste/graphics-settings.js';
 import {weatherProfile} from '../teste/weather.js';
 import {createGrandstands} from '../teste/interlagos-stands.js';
@@ -117,30 +119,38 @@ const built=createGrandstands(data,{concrete:null},ground),crowd=createCrowd(bui
 assert.equal(built.stats.rows,STAND.blocks*STAND.rows*4);
 assert(crowd.count>2000,'the main grandstand is full: '+crowd.count);
 const m=new THREE.Matrix4(),pos=new THREE.Vector3(),rot=new THREE.Quaternion(),scale=new THREE.Vector3();let fans=0;
-// (Each block's far figures, landscape.js fanGeometry far, are the same fans again: counted once.)
-crowd.root.traverse(o=>{if(!o.isInstancedMesh||o.userData.farCrowd)return;for(let i=0;i<o.count;i++){
+crowd.root.traverse(o=>{if(o.name!=='Torcida_bloco')return;for(let i=0;i<o.count;i++){
  o.getMatrixAt(i,m);m.decompose(pos,rot,scale);const x=pos.x,y=-pos.z,look=new THREE.Vector3(0,0,1).applyQuaternion(rot);
  const b=stands.reduce((best,s)=>Math.hypot(s.x-x,s.y-y)<Math.hypot(best.x-x,best.y-y)?s:best),l=(x-b.x)*b.rx+(y-b.y)*b.ry;
  assert(look.x*-b.rx+(-look.z)*-b.ry>.99,'fan faces the track');
  assert(pos.y>ground(x,y)+.3&&pos.y<roofHeight(b,l)-2,'fan seated above the ground, under the roof');fans++;
 }});
 assert.equal(fans,crowd.count);
-// Near or far figure by how big a block looks (crowdNear): through the chase lens near at 45 m, far at 60; the broadcast
-// camera's 4.5° lens sees a block 500 m off near; a few metres of give, per camera, so a block on the line holds.
+// The photographic fans (crowd.js): every figure's box inside the picture, nobody beside their double, a stand of thousands
+// in a few draws of six triangles a fan, the shown share falling anywhere and never the flags' fans counted twice.
 {
- const [a,b]=crowd.root.children,n=a.count,c=a.boundingSphere.center,r=a.boundingSphere.radius;
- const draw=(cam,d)=>{cam.position.set(c.x+r+d,c.y,c.z);cam.updateMatrixWorld();a.onBeforeRender(null,null,cam);b.onBeforeRender(null,null,cam);return [a.count,b.count];};
- const chase=new THREE.PerspectiveCamera(58,16/9,.1,2000),tv=new THREE.PerspectiveCamera(4.5,16/9,.1,9000);
- assert.deepEqual(draw(chase,40),[n,0],'near');assert.deepEqual(draw(chase,52),[n,0],'near holds a little past the line');assert.deepEqual(draw(chase,56),[0,n],'far');
- assert.deepEqual(draw(chase,48),[0,n],'far holds a little inside it');assert.deepEqual(draw(chase,44),[n,0],'near again');
- assert.deepEqual(draw(tv,500),[n,0],'the broadcast camera\'s long lens');
- assert(crowdNear(45,chase)&&!crowdNear(60,chase)&&crowdNear(600,tv)&&!crowdNear(45,new THREE.PerspectiveCamera(120,1,.1,100)),'by the lens');
+ for(const f of FIGURES)assert(f.x>=2&&f.y>=2&&f.x+f.w<=ATLAS_SIZE-2&&f.y+f.h<=ATLAS_SIZE-2&&f.height>1.1&&f.height<2.3&&f.width<1.2,'figure in the picture');
+ for(const pose of ['sentado','de_pe','festa'])assert(FIGURES.filter(f=>f.pose===pose).length>=8,pose);
+ let draws=0,triangles=0,twins=0,pairs=0;const seen=new Set();
+ crowd.root.traverse(o=>{if(!o.isInstancedMesh)return;draws++;if(o.name!=='Torcida_bloco')return;triangles+=o.count*o.geometry.index.count/3;
+  const at=[],data=o.geometry.attributes.fanData.array;for(let i=0;i<o.count;i++){o.getMatrixAt(i,m);at.push([m.elements[12],m.elements[14],m.elements[13],Math.abs(data[i*4])]);seen.add(Math.abs(data[i*4]));}
+  for(let i=0;i<Math.min(400,at.length);i++)for(let j=0;j<at.length;j++)if(i!==j&&Math.abs(at[i][2]-at[j][2])<.1&&Math.hypot(at[i][0]-at[j][0],at[i][1]-at[j][1])<1){pairs++;if(at[i][3]===at[j][3])twins++;}});
+ assert(draws<=12&&triangles===crowd.count*6,`${draws} draws, ${triangles} triangles`);assert(seen.size===FIGURES.length,'everybody came');
+ assert(pairs>200&&twins/pairs<.02,`neighbours alike: ${twins} of ${pairs}`);
+ assert(crowd.flags>crowd.count*.005&&crowd.flags<crowd.count*.05,'some flags: '+crowd.flags);
+ crowd.fill(.4);assert(Math.abs(crowd.shown()/crowd.count-.4)<.05,'a fill shows that share');crowd.fill(0);assert(!crowd.root.visible);crowd.fill(1);assert.equal(crowd.shown(),crowd.count);
+ // People standing in one row on a pavement (step.stand) have few poses to draw from: the same person never comes back
+ // within five places, whoever waves a flag.
+ const row=Array.from({length:12},(_,k)=>({corners:[[0,0],[60,0],[60,1],[0,1]].map(([x,z])=>new THREE.Vector3(x,0,z+k*40)),face:[0,-1],stand:true})),street=createCrowd(row);let near=99,flags=street.flags;
+ const rows=new Map();street.root.traverse(o=>{if(!o.isInstancedMesh||o.name!=='Torcida_bloco')return;const data=o.geometry.attributes.fanData.array;for(let i=0;i<o.count;i++){o.getMatrixAt(i,m);const k=Math.round(m.elements[14]/40);if(!rows.has(k))rows.set(k,[]);rows.get(k).push([m.elements[12],Math.abs(data[i*4])]);}});
+ for(const list of rows.values()){list.sort((a,b)=>a[0]-b[0]);const last=new Map();list.forEach(([,figure],i)=>{if(last.has(figure))near=Math.min(near,i-last.get(figure));last.set(figure,i);});}
+ assert(rows.size===12&&flags>10,`${rows.size} rows, ${flags} flags`);assert(near>=5,`the same person ${near} places on`);
 }
 // The skyline's towers keep some tone through the haze only where the weather's fog reaches far (a clear Média day and
 // beyond: never on Curta, in a drizzle on Média or in the rain), and are wholly fog before the camera's far plane.
 {
- const src=fs.readFileSync(new URL('../teste/landscape.js',import.meta.url),'utf8');
- assert(src.includes('mix(1.0,.45,smoothstep(6.0,55.0,up)*smoothstep(1850.0,2300.0,fogReach))')&&src.includes('fogFactor=max(fogFactor,smoothstep(skylineFar*.8,skylineFar*.97,vFogDepth));'),'tower fog');
+ const src=fs.readFileSync(new URL('../teste/town-buildings.js',import.meta.url),'utf8');
+ assert(src.includes('mix(1.0,.45,smoothstep(6.0,55.0,vUp)*smoothstep(1850.0,2300.0,fogReach))')&&src.includes('fogFactor=max(fogFactor,smoothstep(skylineFar*.8,skylineFar*.97,vFogDepth));'),'tower fog');
  const cap=(view,time,rain)=>{const end=VIEW_DISTANCES[view].fog[1]*weatherProfile(time,rain).fog.reach,t=Math.min(1,Math.max(0,(end-1850)/450));return t*t*(3-2*t);};
  for(const time of ['dia','fim_de_tarde','noite']){assert.equal(cap('curta',time,'seco'),0,`Curta ${time}`);for(const view of Object.keys(VIEW_DISTANCES))assert.equal(cap(view,time,'chuva'),0,`${view} ${time} rain`);assert.equal(cap('media',time,'garoa'),0);}
  assert(cap('media','dia','seco')>.99&&cap('media','fim_de_tarde','seco')>.9&&cap('longa','dia','seco')===1,'a clear day from Média up');

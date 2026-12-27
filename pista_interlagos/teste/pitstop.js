@@ -105,13 +105,16 @@ export class PitStop {
   // touch screens); in the car at the box a drag orbits the camera round the car, so
   // the crew can be watched at work. The wheel moves either camera closer or away.
   const view=document.getElementById('view'),free=()=>this.coffee&&!this.coffee.menu,inCar=()=>this.opened&&!this.coffee;
-  document.addEventListener('mousemove',e=>{if(free()&&document.pointerLockElement===view)this.turnView(e.movementX,e.movementY);});
-  view?.addEventListener('pointerdown',e=>{if(!free()&&!inCar())return;if(free()&&e.pointerType==='mouse'&&!document.pointerLockElement)this.captureMouse();this.drag={id:e.pointerId,x:e.clientX,y:e.clientY};});
-  view?.addEventListener('pointermove',e=>{if(this.drag?.id!==e.pointerId||document.pointerLockElement)return;const dx=e.clientX-this.drag.x,dy=e.clientY-this.drag.y;this.drag.x=e.clientX;this.drag.y=e.clientY;if(inCar())this.orbitView(dx,dy);else if(free())this.turnView(dx,dy);});
-  window.addEventListener('pointerup',e=>{if(this.drag?.id===e.pointerId)this.drag=null;});
+  // Every listener outside the panels goes with the station (dispose): one left on the document kept the whole race it
+  // belonged to in memory, circuit, cars and pictures, for as long as the page was open.
+  this.listeners=new AbortController();const {signal}=this.listeners;
+  document.addEventListener('mousemove',e=>{if(free()&&document.pointerLockElement===view)this.turnView(e.movementX,e.movementY);},{signal});
+  view?.addEventListener('pointerdown',e=>{if(!free()&&!inCar())return;if(free()&&e.pointerType==='mouse'&&!document.pointerLockElement)this.captureMouse();this.drag={id:e.pointerId,x:e.clientX,y:e.clientY};},{signal});
+  view?.addEventListener('pointermove',e=>{if(this.drag?.id!==e.pointerId||document.pointerLockElement)return;const dx=e.clientX-this.drag.x,dy=e.clientY-this.drag.y;this.drag.x=e.clientX;this.drag.y=e.clientY;if(inCar())this.orbitView(dx,dy);else if(free())this.turnView(dx,dy);},{signal});
+  window.addEventListener('pointerup',e=>{if(this.drag?.id===e.pointerId)this.drag=null;},{signal});
   const shift=e=>{if(e.code==='ShiftLeft'||e.code==='ShiftRight')this.shift=e.type==='keydown';};
-  document.addEventListener('keydown',shift);document.addEventListener('keyup',shift);window.addEventListener('blur',()=>{this.shift=false;});
-  view?.addEventListener('wheel',e=>{const k=Math.sign(e.deltaY);if(inCar())this.view.distance=clamp(this.view.distance*(1+k*.14),1.8,18);else if(free())zoomFootView(this.coffee,k);},{passive:true});
+  document.addEventListener('keydown',shift,{signal});document.addEventListener('keyup',shift,{signal});window.addEventListener('blur',()=>{this.shift=false;},{signal});
+  view?.addEventListener('wheel',e=>{const k=Math.sign(e.deltaY);if(inCar())this.view.distance=clamp(this.view.distance*(1+k*.14),1.8,18);else if(free())zoomFootView(this.coffee,k);},{passive:true,signal});
   $('pitFill2').onclick=()=>this.startFuel(2);$('pitFillAll').onclick=()=>this.startFuel(this.mode.fuelTarget-this.fuel);
   for(const button of this.panel.querySelectorAll('[data-snack]'))button.onclick=()=>this.buySnack(button.dataset.snack);
   for(const button of this.panel.querySelectorAll('[data-repair]'))button.onclick=()=>{if(this.service.startRepair(button.dataset.repair,button.dataset.kind)){this.message=this.orderMessage(button.dataset.repair);mode.state.emitSound('judgeCheck');}else this.message='Confira o saldo: esta peça pode já estar na fila.';this.render();};
@@ -135,6 +138,8 @@ export class PitStop {
  startFuel(amount){if(this.service.startFuel(amount)){this.message=this.orderMessage('fuel');this.mode.state.emitSound('fuelFill');}else this.message='Tanque cheio, saldo insuficiente ou abastecimento já na fila.';this.render();}
  // Realism setting: with damage off the immersive story keeps its own simple health.
  setDamage(on){this.condition.setEnabled(on);this.mode.state.condition=on?this.condition:null;}
+ // The circuit goes (main.js clearCircuit): no panel, no listener left behind.
+ dispose(){this.reset();this.listeners.abort();this.panel.remove();this.hud.remove();this.walkHud.remove();}
  reset(){this.service.cancel();this.close();this.condition.reset();this.bank=450;this.departing=false;this.stationary=0;this.message='';}
  close(){if(this.cameraRef){this.cameraRef.clearViewOffset();this.viewShifted=false;if(this.savedFov!==undefined){this.cameraRef.fov=this.savedFov;this.cameraRef.updateProjectionMatrix();this.savedFov=undefined;}}this.opened=false;this.coffee=null;this.hero.visible=false;this.driver.root.visible=true;this.panel.hidden=true;this.walkHud.hidden=true;this.markers.visible=false;this.cafePrompt.visible=false;document.body.classList.remove('pit-open','pit-walking','pit-cafe-menu','pit-repairs');this.openings?.hold(OPENINGS.driverDoor,'manual',false);this.syncOpenings();this.onClose?.();}
  leave(){if(this.coffee){this.returnCar();return;}const refund=this.service.cancel();this.message=refund?`Serviços interrompidos. ${money(refund)} devolvidos.`:'';this.close();this.departing=true;this.stationary=0;}
@@ -225,6 +230,7 @@ export class PitStop {
   const ready=id=>this.layout?.ready?.(id)??true;
   if(this.service.jobs.some(job=>job.id!=='fuel'&&ready(job.id)&&Math.floor(job.elapsed/1.4)!==Math.floor((job.elapsed+dt)/1.4)))this.mode.state.emitSound('pitRepair');
   const completed=this.service.step(dt,ready);this.syncOpenings();
+  if(completed.length)this.onMended?.(completed);
   if(completed.length){const working=this.service.jobs.map(jobName);this.message=`${completed.map(jobName).join(' e ')}: serviço concluído.`+(working.length?` Na equipe agora: ${working.join(', ')}.`:' Tudo pronto para voltar!');this.mode.state.emitSound('judgeApprove');}
   if(this.mode.active){this.mode.state.health=this.condition.health;if(this.condition.quality.tanque>.4){this.mode.state.tankDetached=false;this.mode.state.tankWear=0;}}
   return true;

@@ -13,7 +13,7 @@ if hasattr(sys.stdout, 'reconfigure'):
 from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import browser_config  # noqa: F401  (headless + in-page pointer lock)
-from browser_config import GAME_URL, browser_executable, browser_args, open_menu, enter_track, wait_race_start, wait_js
+from browser_config import GAME_URL, browser_executable, browser_args, open_menu, enter_track, wait_race_start, wait_js, scene_hooks
 from playwright.sync_api import sync_playwright
 
 PORT = sys.argv[1] if len(sys.argv) > 1 else None
@@ -74,7 +74,7 @@ with sync_playwright() as p:
     page.on('console', lambda m: errors.append(m.text) if m.type == 'error' and not m.text.startswith('Failed to load resource') else None)
     try:
         open_menu(page, URL + ('&' if '?' in URL else '?') + 'intro=0', timeout=180000)
-        enter_track(page, pilot='Piloto contato', timeout=240000)
+        enter_track(page, pilot='Piloto contato', timeout=240000); scene_hooks(page)
         page.evaluate('interlagos.skipIntro?.();true'); wait_race_start(page)
         wait_js(page, '!interlagosGraficos.info().compiling', timeout=60000)
         page.keyboard.press('KeyP'); wait_js(page, 'interlagos.state.paused'); frames(page)

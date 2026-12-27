@@ -59,6 +59,8 @@ export class CarOpenings {
  toggle(name,reason='manual'){if(!this.parts.has(name))return false;const on=!this.held(name,reason);this.hold(name,reason,on);return on;}
  release(reason){for(const p of this.parts.values()){p.reasons.delete(reason);p.timers.delete(reason);}}
  closeAll(instant=false){for(const p of this.parts.values()){p.reasons.clear();p.timers.clear();if(instant){p.open=0;this.pose(p);}}}
+ // Every part shut (car-batch.js draws the shell in one piece then).
+ shut(){for(const p of this.parts.values())if(p.open>0)return false;return true;}
  isOpen(name){return (this.parts.get(name)?.open??0)>.02;}
  // For a multiplayer room (multiplayer.js): which shared parts this car has open or opening (any reason holds
  // it), as bits of SHARED_OPENINGS; and another window's car showing those (reason: the room's word only).

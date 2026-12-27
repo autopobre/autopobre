@@ -26,7 +26,7 @@ CRUDE_V05=('Banco_apoio_cabeca','Banco_concha_assento','Banco_concha_encosto','C
 def glb_path():
  env=os.environ.get('OPALA_INTERIOR_GLB')
  if env and Path(env).is_file():return Path(env)
- py=os.environ.get('OPALA_PLAYWRIGHT_PYTHON') or str(Path(os.environ.get('TEMP',tempfile.gettempdir()))/'pwv/Scripts/python.exe')
+ py=os.environ.get('OPALA_PLAYWRIGHT_PYTHON') or next((str(q) for d in R.parents if (q:=d/'apps/venv_apps/Scripts/python.exe').is_file()),'apps/venv_apps')
  assert Path(py).is_file(),f'no Python with Playwright at {py}: set OPALA_PLAYWRIGHT_PYTHON or OPALA_INTERIOR_GLB'
  out=Path(tempfile.mkdtemp(prefix='opala_v06_'))/'interior_jogo.glb'
  subprocess.run([py,str(R/'modelo_3d/scripts/exportar_interior_jogo.py'),str(out)],check=True,cwd=str(R))

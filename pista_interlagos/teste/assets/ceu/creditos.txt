@@ -1,0 +1,17 @@
+Céus das corridas — Poly Haven, licença CC0 1.0 (domínio público)
+https://polyhaven.com/license
+
+dia_cumulos — Kloofendal 48d Partly Cloudy (Pure Sky), de Greg Zaal e Jarod Guest
+https://polyhaven.com/a/kloofendal_48d_partly_cloudy_puresky
+dia_nuvens — Sunflowers (Pure Sky), de Sergej Majboroda e Jarod Guest
+https://polyhaven.com/a/sunflowers_puresky
+tarde — Kloppenheim 06 (Pure Sky), de Greg Zaal e Jarod Guest
+https://polyhaven.com/a/kloppenheim_06_puresky
+encoberto — Overcast Soil (Pure Sky), de Sergej Majboroda e Jarod Guest
+https://polyhaven.com/a/overcast_soil_puresky
+noite — Kloppenheim 07 (Pure Sky), de Greg Zaal e Jarod Guest
+https://polyhaven.com/a/kloppenheim_07_puresky
+
+Fotografias HDR de 360 graus: só a metade de cima, com o sol trazido para a
+altura do sol do jogo, sem o disco do sol, com cor e exposição ajustadas e
+gravadas em JPEG por pista_interlagos/scripts/gerar_ceus.py.

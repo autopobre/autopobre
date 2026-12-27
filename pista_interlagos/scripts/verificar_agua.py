@@ -3,7 +3,7 @@ planar reflections at the nearest lake, rear-view mirror pass, toggling off, the
 the lake (bed under the water, splash, the waves it pushes, spray, drag), and Curvelo (no lakes).
 
 The camera is placed on the shore by overriding it just before each screen render."""
-from browser_config import GAME_URL, browser_executable, browser_args, wait_js, open_menu, enter_track, wait_race_start
+from browser_config import GAME_URL, browser_executable, browser_args, wait_js, open_menu, enter_track, wait_race_start, scene_hooks
 from pathlib import Path
 from playwright.sync_api import sync_playwright
 import json, os
@@ -47,7 +47,7 @@ with sync_playwright() as p:
         assert json.loads(page.evaluate(f"localStorage.getItem('{KEY}')"))['graphics']['overrides'] == {'water': 'realista'}
         open_menu(page, URL)
         assert page.evaluate("document.querySelector('#gfx-water').value") == 'realista', 'the choice must survive a reload'
-        enter_track(page)
+        enter_track(page); scene_hooks(page)
         info = page.evaluate('interlagos.waterInfo()')
         assert info['realistic'] and not info['simpleVisible'] and info['bodies'] >= 2, info
         page.evaluate("""async()=>{const THREE=await import('three');
@@ -94,14 +94,13 @@ with sync_playwright() as p:
         page = context.new_page(); page.set_default_timeout(120000)
         watch(page)
         open_menu(page, URL)
-        enter_track(page)
+        enter_track(page); scene_hooks(page)
         wait_race_start(page)
         page.evaluate("""async()=>{const THREE=await import('three');THREE.Scene.prototype.onBeforeRender=function(r,s,c,t){if((!t||t.isMainView)&&!c.isOrthographicCamera)window.waterScene=s;};}""")
         wait_js(page, '!!window.waterScene')   # a boolean: returning the scene itself hangs the page's serializer
         lake = max(page.evaluate('interlagos.waterInfo().lakes'), key=lambda l: l['area'])
-        bed = page.evaluate("""level=>{let mesh=null;waterScene.traverse(o=>{if(o.isMesh&&o.material?.userData?.terrain)mesh=o;});
-          const pos=mesh.geometry.attributes.position;let wet=0,visible=0,physics=0;
-          for(let v=0;v<pos.count;v++){const x=pos.getX(v),y=-pos.getZ(v),w=interlagos.waterAt(x,y);if(!w||w.shore<0)continue;
+        bed = page.evaluate("""level=>{const pieces=[];waterScene.traverse(o=>{if(o.isMesh&&o.material?.userData?.terrain)pieces.push(o.geometry.attributes.position);});let wet=0,visible=0,physics=0;
+          for(const pos of pieces)for(let v=0;v<pos.count;v++){const x=pos.getX(v),y=-pos.getZ(v),w=interlagos.waterAt(x,y);if(!w||w.shore<0)continue;
            wet++;if(pos.getY(v)>w.level-.02)visible++;if(interlagos.car.terrain(x,y)>w.level-.02)physics++;}
           return {wet,visible,physics};}""", lake['level'])
         assert bed['wet'] > 500 and bed['visible'] == 0 and bed['physics'] == 0, bed

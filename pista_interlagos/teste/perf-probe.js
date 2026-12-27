@@ -26,15 +26,32 @@ export function freezeStatic(root){
 // grown for what the vertex shaders add) is far tighter and as safe: an object carrying one (userData.cullBox, world
 // frame) is tested by it instead. Nothing is drawn differently, only less is sent. Never for anything that moves.
 const sphereTest=THREE.Frustum.prototype.intersectsObject;
-THREE.Frustum.prototype.intersectsObject=function(object){const box=object.userData.cullBox;return box?this.intersectsBox(box):sphereTest.call(this,object);};
+THREE.Frustum.prototype.intersectsObject=function(object){const box=object.userData.cullBox;return (box?this.intersectsBox(box):sphereTest.call(this,object))&&!(tiny.k>0&&tooSmall(object,box));};
+// Small pictures (the mirrors, a face of the reflection's cube) leave out what would cover under `px` of their own
+// pixels: a tree a kilometre back in a mirror 57 pixels tall is a draw and its triangles for a speck. An instanced
+// block counts by one instance at its nearest side. smallPicture(camera, height, px) before the render, smallPicture()
+// after it.
+const tiny={k:0,eye:new THREE.Vector3(),at:new THREE.Vector3()};
+export function smallPicture(camera=null,height=0,px=2){tiny.k=camera?px/(height*Math.abs(camera.projectionMatrix.elements[5])):0;if(camera)tiny.eye.setFromMatrixPosition(camera.matrixWorld);}
+function tooSmall(o,box){
+ const sphere=o.geometry?.boundingSphere;if(!sphere||o.isSkinnedMesh||o.isSprite)return false;
+ if(o.isInstancedMesh)return !!box&&sphere.radius*2.2<tiny.k*box.distanceToPoint(tiny.eye);
+ const reach=tiny.k*(tiny.at.copy(sphere.center).applyMatrix4(o.matrixWorld).distanceTo(tiny.eye)-sphere.radius);return reach>0&&sphere.radius*o.matrixWorld.getMaxScaleOnAxis()<reach;
+}
+// See-through double-sided parts (glass, stickers, plastic) in one draw, not two. three.js draws each twice, its back
+// faces and then its front ones, and marks the material changed both times: every one of them worked out its program's
+// key again (a string of the whole shader setup) twice a frame, and the player's car alone has 47. On a thin pane or a
+// sticker lying on a panel the split shows nothing; the double-sided program (one, not a back and a front) lights each
+// face by its own side. The materials' own flag, for all of them, whatever makes or clones them.
+Object.defineProperty(THREE.Material.prototype,'forceSinglePass',{configurable:true,get:()=>true,set(){}});
 // Every still mesh under root gets its world box (call once its matrices and instances are final; again after instances
 // are added). grow: how far past its geometry's own sphere an instance's vertex shader may push it (trees, houses: 1.6).
-// skip(o): objects left to their sphere (anything placed per frame). Returns how many got a box.
+// skip(o): objects left to their sphere (anything placed per frame); userData.ownBox: its module gave it its box (town-buildings.js). Returns how many got a box.
 export function cullBoxes(root,{grow=1.6,skip=null}={}){
  if(!root)return 0;root.updateMatrixWorld(true);let count=0;
  const box=new THREE.Box3(),m=new THREE.Matrix4(),c=new THREE.Vector3(),s=new THREE.Vector3(),e=new THREE.Vector3();
  root.traverse(o=>{
-  if(!o.isMesh||o.isSkinnedMesh||o.userData.live||skip?.(o))return;const g=o.geometry;
+  if(!o.isMesh||o.isSkinnedMesh||o.userData.live||o.userData.ownBox||skip?.(o))return;const g=o.geometry;
   if(o.isInstancedMesh){
    if(!g.boundingSphere)g.computeBoundingSphere();const sphere=g.boundingSphere;box.makeEmpty();
    for(let i=0;i<o.count;i++){o.getMatrixAt(i,m);const r=sphere.radius*grow*m.getMaxScaleOnAxis();if(!(r>0))continue;c.copy(sphere.center).applyMatrix4(m);box.expandByPoint(e.copy(c).addScalar(r)).expandByPoint(e.copy(c).subScalar(r));}
@@ -116,6 +133,29 @@ export function splitByCells(geometry,cell){
   g.setIndex(new THREE.BufferAttribute(order.length>65535?idx:Uint16Array.from(idx),1));g.computeBoundingSphere();out.push(g);id++;
  }
  return out;
+}
+// What the race will show but the grid does not, sent to the video chip while the load screen is still up: a model's
+// buffers go there the first time it is drawn, all in that frame. The first look into the cockpit sent 266 of them (a
+// fifth of a second frozen on a fast card) and the first close fight some 60 a rival. Drawn here a few at a time, unseen
+// (no colour, one pixel), with the maps their materials wear. roots: the parts to send, shown or not. Returns how many.
+export async function sendAhead(renderer,roots,{budget=20}={}){
+ const target=new THREE.WebGLRenderTarget(1,1),scene=new THREE.Scene(),camera=new THREE.OrthographicCamera(-1,1,1,-1,0,1),seen=new Set(),meshes=[],maps=new Set();
+ scene.overrideMaterial=new THREE.MeshBasicMaterial({colorWrite:false,depthWrite:false,depthTest:false});scene.matrixWorldAutoUpdate=camera.matrixWorldAutoUpdate=false;
+ // A small sun of its own, so the shadow maps' programs (a kind for each set of maps cut out) are built here too.
+ const sun=new THREE.DirectionalLight();sun.castShadow=true;sun.shadow.mapSize.set(8,8);sun.updateMatrixWorld();
+ for(const root of roots)root?.traverse(o=>{
+  if(!o.isMesh||!o.geometry?.attributes.position||seen.has(o.geometry)||o.count===0)return;seen.add(o.geometry);meshes.push(o);
+  for(const m of [o.material].flat())for(const key in m){const v=m?.[key];if(v?.isTexture&&!v.isRenderTargetTexture&&!v.isVideoTexture&&v.version>0&&v.image&&v.image.complete!==false)maps.add(v);}
+ });
+ let t=performance.now();const pace=async()=>{if(performance.now()-t>budget){await new Promise(done=>setTimeout(done,0));t=performance.now();}};
+ for(let i=0;i<meshes.length;){
+  const previous=renderer.getRenderTarget(),shadows=renderer.shadowMap.autoUpdate;renderer.shadowMap.autoUpdate=true;renderer.setRenderTarget(target);
+  try{do{const o=meshes[i++],{visible,frustumCulled,children,castShadow}=o;o.visible=o.castShadow=true;o.frustumCulled=false;o.children=[];scene.children=[sun,o];try{renderer.render(scene,camera);}finally{Object.assign(o,{visible,frustumCulled,children,castShadow});}}while(i<meshes.length&&performance.now()-t<budget);}
+  finally{scene.children=[];renderer.setRenderTarget(previous);renderer.shadowMap.autoUpdate=shadows;}
+  await pace();
+ }
+ for(const map of maps){renderer.initTexture(map);await pace();}
+ scene.overrideMaterial.dispose();target.dispose();sun.dispose();return meshes.length;
 }
 export class PerfProbe {
  constructor({renderer,scene,parts=()=>[]}){this.renderer=renderer;this.scene=scene;this.parts=parts;this.hidden=new Map();this.counting=null;this.rendered=0;}

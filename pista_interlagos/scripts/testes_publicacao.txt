@@ -57,3 +57,8 @@ testar_combustivel
 testar_linha_ideal
 testar_paradas_rivais
 testar_copiloto
+testar_arvores_modelo
+testar_carro_lote
+testar_chao_longe
+testar_predios_cidade
+testar_amassados

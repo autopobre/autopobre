@@ -8,7 +8,8 @@ import {mergeGeometries} from 'three/addons/utils/BufferGeometryUtils.js';
 const DIRECTIONS=27;
 // A normal's direction among 26: each axis -1, 0 or 1 past about 22°.
 const bucket=(x,y,z)=>((x>.38?2:x<-.38?0:1)*3+(y>.38?2:y<-.38?0:1))*3+(z>.38?2:z<-.38?0:1);
-export function clusterGeometry(geometry,{cell=.025}={}){
+// tint: the vertices' colours come along (a cluster takes its first one's).
+export function clusterGeometry(geometry,{cell=.025,tint=false}={}){
  const pos=geometry.attributes.position,nor=geometry.attributes.normal,uv=geometry.attributes.uv,count=pos.count;
  const index=geometry.index,triangles=index?index.count/3:count/3,cluster=new Int32Array(count),keys=new Map();
  const sum=[],first=[];let clusters=0;
@@ -20,7 +21,7 @@ export function clusterGeometry(geometry,{cell=.025}={}){
   if(c===undefined){c=clusters++;keys.set(key,c);sum.push(0,0,0,0,0,0,0);first.push(i);}
   const s=c*7;sum[s]+=x;sum[s+1]+=y;sum[s+2]+=z;sum[s+3]+=nx;sum[s+4]+=ny;sum[s+5]+=nz;sum[s+6]++;cluster[i]=c;
  }
- const position=new Float32Array(clusters*3),normal=new Float32Array(clusters*3),uvs=uv?new Float32Array(clusters*2):null;
+ const position=new Float32Array(clusters*3),normal=new Float32Array(clusters*3),uvs=uv?new Float32Array(clusters*2):null,hue=tint?geometry.attributes.color:null,colours=hue?new Float32Array(clusters*3):null;
  for(let c=0;c<clusters;c++){
   const s=c*7,n=sum[s+6],f=first[c];position[c*3]=sum[s]/n;position[c*3+1]=sum[s+1]/n;position[c*3+2]=sum[s+2]/n;
   let nx=sum[s+3],ny=sum[s+4],nz=sum[s+5],l=Math.hypot(nx,ny,nz);
@@ -28,6 +29,7 @@ export function clusterGeometry(geometry,{cell=.025}={}){
   if(l<1e-4&&nor){nx=nor.getX(f);ny=nor.getY(f);nz=nor.getZ(f);l=Math.hypot(nx,ny,nz)||1;}
   normal[c*3]=nx/l;normal[c*3+1]=ny/l;normal[c*3+2]=nz/l;
   if(uvs){uvs[c*2]=uv.getX(f);uvs[c*2+1]=uv.getY(f);}
+  if(colours){colours[c*3]=hue.getX(f);colours[c*3+1]=hue.getY(f);colours[c*3+2]=hue.getZ(f);}
  }
  const kept=[];
  for(let t=0;t<triangles;t++){
@@ -35,7 +37,7 @@ export function clusterGeometry(geometry,{cell=.025}={}){
   if(a!==b&&b!==c&&a!==c)kept.push(a,b,c);
  }
  const out=new THREE.BufferGeometry();out.setAttribute('position',new THREE.BufferAttribute(position,3));out.setAttribute('normal',new THREE.BufferAttribute(normal,3));
- if(uvs)out.setAttribute('uv',new THREE.BufferAttribute(uvs,2));
+ if(uvs)out.setAttribute('uv',new THREE.BufferAttribute(uvs,2));if(colours)out.setAttribute('color',new THREE.BufferAttribute(colours,3));
  out.setIndex(clusters>65535?new THREE.Uint32BufferAttribute(kept,1):new THREE.Uint16BufferAttribute(kept,1));out.computeBoundingSphere();return out;
 }
 

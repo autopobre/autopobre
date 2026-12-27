@@ -31,7 +31,7 @@ export const finishClass=name=>PAINT.test(name)?'paint':CHROME.test(name)?'chrom
 // and the black 99 read gunmetal, a primer grey with no image in it (round-2 judges: its tail at L 36-55, the
 // Forza GT's red tail in shade 33); a lacquer is a dark mirror whose grazing Fresnel shows the road and the
 // stands. Baixo's map is the sky's with its painted horizon band (no stands, no asphalt of its own), drawn
-// without the film look's toe: its coat keeps a little gain to show that band. coatIBL: the coat's
+// without the film look's bloom and occlusion: its coat keeps a little gain to show that band. coatIBL: the coat's
 // reflection roughness (the map's sharpness) apart from the floor its sun glint keeps against sparkle
 // (COAT_FLOOR); three.js's normal-derivative term still softens it where the body curves fast on screen.
 // roughness/specular: the base layer under it (under a coat it reflects almost nothing of its own: at full
@@ -78,9 +78,24 @@ const RIMS=/^(Aros_polidos|Aluminio_rodas)$/,STUDIO_RIM=.3;
 export function lensRingHeight(u,v){
  const r=Math.hypot(u-.5,v-.5)*2;if(r>=1)return 0;
  if(r<.22)return .55*Math.sqrt(1-(r/.22)**2);
- const k=(r-.22)/.7*7,step=k-Math.floor(k);return r>.92?.1:.35*(1-step)*(1-r*.4);
+ const k=(r-.22)/.7*LENS_STEPS,step=k-Math.floor(k);return r>.92?.1:.2*(1-step)*(1-r*.4);
 }
-let rings=null;
+// The lens's colour across the lamp, as a gain on LENS_RED (seven wide steps in one flat red read as a painted target
+// from the chase camera): dark round the bulb's boss and at the rim's gasket, brightest a third of the way out where the
+// reflector faces the eye, cut by the steps' own shade and by the fine radial prisms of a moulded lens.
+export function lensTone(u,v){
+ const x=u-.5,y=v-.5,r=Math.hypot(x,y)*2,a=Math.atan2(y,x);if(r>.93)return .12;
+ if(r<.22)return .3+.55*(1-r/.22)**2;
+ const k=(r-.22)/.7*LENS_STEPS,step=k-Math.floor(k),prism=.5+.5*Math.cos(a*44),bowl=Math.exp(-(((r-.52)/.3)**2));
+ return (.34+.62*bowl)*(.72+.28*step)*(.86+.14*prism)*(1-.16*y*2);
+}
+const LENS_STEPS=10;
+let rings=null,tones=null;
+export function lensTones(){
+ if(tones)return tones;const n=128,data=new Uint8Array(n*n*4);
+ for(let j=0;j<n;j++)for(let i=0;i<n;i++){const t=Math.round(Math.min(1,lensTone((i+.5)/n,(j+.5)/n))*255),k=(j*n+i)*4;data[k]=data[k+1]=data[k+2]=t;data[k+3]=255;}
+ tones=new THREE.DataTexture(data,n,n);tones.magFilter=THREE.LinearFilter;tones.minFilter=THREE.LinearMipmapLinearFilter;tones.generateMipmaps=true;tones.anisotropy=4;tones.needsUpdate=true;return tones;
+}
 export function lensRings(){
  if(rings)return rings;const n=128,data=new Uint8Array(n*n*4),h=(i,j)=>lensRingHeight((i+.5)/n,(j+.5)/n),d=6;
  for(let j=0;j<n;j++)for(let i=0;i<n;i++){const dx=(h(Math.min(n-1,i+1),j)-h(Math.max(0,i-1),j))*d,dy=(h(i,Math.min(n-1,j+1))-h(i,Math.max(0,j-1)))*d,l=Math.hypot(dx,dy,1),k=(j*n+i)*4;
@@ -97,7 +112,7 @@ function* materials(){for(const ref of registry){const m=ref.deref();if(m)yield 
 const glassUniform={value:1},flakeUniform={value:0},coatUniform={value:.04},coatEnvUniform={value:1},liftUniform={value:0},coatIblUniform={value:.06};
 // The tail lamps' clear lens has a coat of its own (a plain clear plastic, no gain on its reflection): sharing the
 // paint's lift and gain washed the red to amber in the sun, read as turn indicators (round-2 judges: 135,64,24).
-export const LENS_COAT=Object.freeze({coatF0:.045,coatEnv:1,lift:0}),LENS_RED=Object.freeze([.3,.006,.004]);
+export const LENS_COAT=Object.freeze({coatF0:.045,coatEnv:1,lift:0}),LENS_RED=Object.freeze([.46,.009,.007]);
 const lensUniforms={coat:{value:LENS_COAT.coatF0},env:{value:LENS_COAT.coatEnv},lift:{value:LENS_COAT.lift},ibl:coatIblUniform};
 // The sun's glint on a mirror-smooth coat or chrome peaks past half float's 65504 at grazing angles (three.js's
 // sharpest GGX, about 4e4, times the sun): an infinity in the reflection probe's cube (car-reflections.js, HalfFloat)
@@ -149,7 +164,14 @@ const dirtOf=m=>uniformOf(dirtUniforms,m),toneOf=m=>uniformOf(toneUniforms,m);
 const toneUpOf=m=>{if(m&&toneUps.has(m))return toneUps.get(m);const u={value:new THREE.Vector4(0,1,0,0)};if(m)toneUps.set(m,u);return u;};
 export function setCarDirt(m,amount=0,seed=0){dirtOf(m).value.set(amount,seed,0,0);return m;}
 export const carDirt=m=>dirtUniforms.get(m)?.value.x??0;
-export function setCarTone(m,hex=null,height=0,up=[0,1,0,0]){const c=new THREE.Color().setHex(hex??0);toneOf(m).value.set(c.r,c.g,c.b,hex===null?0:height);toneUpOf(m).value.fromArray(up);return m;}
+// A team's colour as car paint (round 4): screen colours put into the sun glow like plastic (the blue 9 and the red 74 were
+// neon), for real pigments give back less light the purer they are: a saturated red or blue about four tenths, a yellow six,
+// white nearly nine. The hue stays the team's; only its brightest channel comes down to what that hue's paint can give.
+export function paintPigment(color){
+ const luma=.2126*color.r+.7152*color.g+.0722*color.b,top=Math.max(color.r,color.g,color.b);if(top<=0)return color;
+ const most=.28+.58*luma/top;return top>most?color.multiplyScalar(most/top):color;
+}
+export function setCarTone(m,hex=null,height=0,up=[0,1,0,0]){const c=paintPigment(new THREE.Color().setHex(hex??0));toneOf(m).value.set(c.r,c.g,c.b,hex===null?0:height);toneUpOf(m).value.fromArray(up);return m;}
 export const carTone=m=>toneUniforms.get(m)?.value.w??0;
 const TONE_GLSL=`if(carTone.w>0.0){float y=dot(carToneUp.xyz,vCarBody)+carToneUp.w,e=max(fwidth(y),1e-4)*.75;diffuseColor.rgb=mix(diffuseColor.rgb,carTone.rgb,1.0-smoothstep(carTone.w-e,carTone.w+e,y));}`;
 // The spray runs back along the body: streaks long in x, thin in y (a blotchy noise read as camouflage).
@@ -163,6 +185,30 @@ if(carDirt.x>0.0){vec3 p=vCarBody;
 const NOISE_GLSL=`float carH(float n){return fract(sin(n)*43758.5453);}
 float carNoise(vec3 p){vec3 i=floor(p),f=fract(p);f=f*f*(3.0-2.0*f);float n=dot(i,vec3(1.0,57.0,113.0));
  return mix(mix(mix(carH(n),carH(n+1.0),f.x),mix(carH(n+57.0),carH(n+58.0),f.x),f.y),mix(mix(carH(n+113.0),carH(n+114.0),f.x),mix(carH(n+170.0),carH(n+171.0),f.x),f.y),f.z);}`;
+// What a crash did to the paint (car-dents.js, attribute carHurt: x scraped along a wall, y folded sharply, z crushed; w 0
+// on a dented mesh; a mesh without the attribute reads w 1, whatever the context last held in its place, and stays as it
+// was). Scraped: long scratches along the car, the paint rubbed grey between them, primer and steel in the deepest; at a
+// fold the paint flakes off the crease. Every paint, number and sticker wears it in the program it already had.
+const HURT_GLSL=`float carBare=0.0,carScuff=0.0;vec3 carStepX=dFdx(vCarBody),carStepY=dFdy(vCarBody),carFace=cross(carStepX,carStepY);
+if(vCarHurt.x+vCarHurt.y>.015){
+ vec3 f=abs(carFace)/max(length(carFace),1e-12);float across=f.y>.72?vCarBody.z:vCarBody.y,along=f.x>.72?vCarBody.z:vCarBody.x;
+ // (no two scratches run quite alike, nor all the way: bent and cut short by a slow noise)
+ across+=.012*sin(along*5.0)+.034*(carNoise(vec3(along*3.1,across*7.0,7.0))-.5);
+ float fine=carNoise(vec3(along*4.3,across*210.0,3.0)),wide=carNoise(vec3(along*3.4+5.0,across*62.0,9.0)),patches=carNoise(vec3(along*6.5,across*13.0,1.0)),s=vCarHurt.x;
+ // (finer than the pixels, from afar, they are their mean: no shimmer)
+ vec3 texel=abs(carStepX)+abs(carStepY);float texelAcross=f.y>.72?texel.z:texel.y,texelMost=max(texel.x,max(texel.y,texel.z));
+ fine=mix(fine,.5,smoothstep(.3,.9,texelAcross*210.0));wide=mix(wide,.5,smoothstep(.4,1.2,texelAcross*62.0));
+ float line=fine*.40+wide*.32+patches*.42;
+ carScuff=smoothstep(.98-s*.62,1.12-s*.55,line)*min(1.0,s*1.6);
+ float deep=smoothstep(1.02-s*.40,1.09-s*.40,line)*smoothstep(.3,.75,s);
+ float chips=mix(carNoise(vCarBody*vec3(74.0,91.0,83.0)),.5,smoothstep(.4,1.2,texelMost*83.0))*.55+carNoise(vCarBody*vec3(23.0,29.0,27.0))*.45,flaked=smoothstep(.97-vCarHurt.y*.36,1.0-vCarHurt.y*.36,chips)*step(.3,vCarHurt.y);
+ carBare=max(deep,flaked*.9);
+ diffuseColor.rgb=mix(diffuseColor.rgb,mix(vec3(.30,.295,.285),diffuseColor.rgb,.35),carScuff*.8);
+ float primer=max(smoothstep(.96-s*.40,1.02-s*.40,line)*smoothstep(.25,.6,s),smoothstep(.93-vCarHurt.y*.36,.96-vCarHurt.y*.36,chips)*step(.3,vCarHurt.y));
+ diffuseColor.rgb=mix(diffuseColor.rgb,vec3(.27,.225,.20),primer*.85);
+ diffuseColor.rgb=mix(diffuseColor.rgb,vec3(.44,.435,.43),carBare);roughnessFactor=mix(mix(roughnessFactor,.62,max(carScuff,primer)),.36,carBare);
+ diffuseColor.a=max(diffuseColor.a,0.0);}
+float carWorn=clamp(max(carScuff*.85,carBare),0.0,1.0);`;
 // The coat's look-up of the map in three.js's chunk, swapped for one at its own sharpness (carCoatIBL).
 export const COAT_IBL_LINE='clearcoatRadiance += getIBLRadiance( geometryViewDir, geometryClearcoatNormal, material.clearcoatRoughness );';
 // The probe is drawn from one point a metre over the player's car (car-reflections.js), so a reflection pointing down
@@ -188,18 +234,18 @@ function paintPatch(shader){
  const flake=shader.defines?.CAR_FLAKE!==undefined,lens=this?.userData?.carFinish==='lens';
  shader.uniforms.carCoatF0=lens?lensUniforms.coat:coatUniform;shader.uniforms.carCoatEnv=lens?lensUniforms.env:coatEnvUniform;shader.uniforms.carCoatLift=lens?lensUniforms.lift:liftUniform;shader.uniforms.carCoatIBL=coatIblUniform;
  shader.uniforms.carDirt=dirtOf(this);shader.uniforms.carTone=toneOf(this);shader.uniforms.carToneUp=toneUpOf(this);shader.uniforms.carProbe=probeUniform;
- shader.vertexShader='varying vec3 vCarBody,vCarWorld;\n'+shader.vertexShader.replace('#include <begin_vertex>','#include <begin_vertex>\nvCarBody=position;')
+ shader.vertexShader='attribute vec4 carHurt;varying vec3 vCarBody,vCarWorld,vCarHurt;\n'+shader.vertexShader.replace('#include <begin_vertex>','#include <begin_vertex>\nvCarBody=position;vCarHurt=carHurt.xyz*(1.0-carHurt.w);')
   .replace('#include <project_vertex>','#include <project_vertex>\n#ifdef USE_INSTANCING\nvCarWorld=(modelMatrix*instanceMatrix*vec4(transformed,1.0)).xyz;\n#else\nvCarWorld=(modelMatrix*vec4(transformed,1.0)).xyz;\n#endif');
  const lights=THREE.ShaderChunk.lights_physical_fragment.replace('material.clearcoatF0 = vec3( 0.04 );','material.clearcoatF0 = vec3( carCoatF0 );')
-  +'\n#ifdef USE_CLEARCOAT\nmaterial.clearcoat*=1.0-carDirtMask*.7;material.clearcoatRoughness=mix(material.clearcoatRoughness,.45,carDirtMask);\n#endif';
+  +'\n#ifdef USE_CLEARCOAT\nmaterial.clearcoat*=(1.0-carDirtMask*.7)*(1.0-carWorn*.92);material.clearcoatRoughness=mix(material.clearcoatRoughness,.45,max(carDirtMask,carWorn));\n#endif';
  // The coat mirrors the map at its own roughness (carCoatIBL plus three.js's normal-derivative term, which softens
  // it where the body curves fast on screen; grime keeps it dull): the sharpest level of the map at hand, the probe's
  // full picture. The sun's glint keeps material.clearcoatRoughness and its floor against sparkle.
  // The lift fades with the brightness reflected (up to 1+lift times on the road, about a quarter of it on the
  // sky, nothing added to the sun's glint): the horizon line on a flank keeps its contrast.
  const maps=THREE.ShaderChunk.lights_fragment_maps.replace(COAT_IBL_LINE,'clearcoatRadiance += carCoatRadiance( geometryViewDir, geometryClearcoatNormal, mix( min( material.clearcoatRoughness, carCoatIBL + geometryRoughness ), material.clearcoatRoughness, carDirtMask ) );');
- shader.fragmentShader='uniform float carCoatF0,carCoatEnv,carCoatLift,carCoatIBL;uniform vec4 carDirt,carTone,carToneUp;varying vec3 vCarBody,vCarWorld;\n'+NOISE_GLSL+'\n'+shader.fragmentShader.replace('#include <envmap_physical_pars_fragment>','#include <envmap_physical_pars_fragment>\n'+COAT_RADIANCE_GLSL).replace('#include <lights_physical_fragment>',lights)
-  .replace('#include <roughnessmap_fragment>','#include <roughnessmap_fragment>\n'+TONE_GLSL+'\n'+DIRT_GLSL).replace('#include <opaque_fragment>',CLAMP_GLSL+'\n#include <opaque_fragment>')
+ shader.fragmentShader='uniform float carCoatF0,carCoatEnv,carCoatLift,carCoatIBL;uniform vec4 carDirt,carTone,carToneUp;varying vec3 vCarBody,vCarWorld,vCarHurt;\n'+NOISE_GLSL+'\n'+shader.fragmentShader.replace('#include <envmap_physical_pars_fragment>','#include <envmap_physical_pars_fragment>\n'+COAT_RADIANCE_GLSL).replace('#include <lights_physical_fragment>',lights)
+  .replace('#include <roughnessmap_fragment>','#include <roughnessmap_fragment>\n'+TONE_GLSL+'\n'+DIRT_GLSL+'\n'+HURT_GLSL).replace('#include <metalnessmap_fragment>','#include <metalnessmap_fragment>\nmetalnessFactor=mix(metalnessFactor,.7,carBare);').replace('#include <opaque_fragment>',CLAMP_GLSL+'\n#include <opaque_fragment>')
   .replace('#include <lights_fragment_maps>',maps+'\n#if defined( USE_ENVMAP ) && defined( RE_IndirectSpecular ) && defined( USE_CLEARCOAT )\nclearcoatRadiance*=carCoatEnv*(1.0+carCoatLift/(1.0+2.5*dot(clearcoatRadiance,vec3(.2126,.7152,.0722))));\n#endif');
  if(!flake)return;
  shader.uniforms.carFlake=flakeUniform;
@@ -244,7 +290,7 @@ function apply(m){
   // metal its warm sheen read amber in the sun); a faint glow keeps it red in the shade. brake-lights.js lights it.
   if(m.isMeshPhysicalMaterial){m.clearcoat=1;m.clearcoatRoughness=Math.max(.08,coatRoughnessFor(p,state.samples));m.specularIntensity=1;}
   m.color.setRGB(...LENS_RED);m.roughness=.3;m.metalness=.2;m.envMapIntensity=p.env;m.emissive?.setRGB(.034,.0015,.001);m.emissiveIntensity=1;
-  if(m.normalMap!==lensRings()){m.normalMap=lensRings();m.normalScale.set(.8,.8);m.needsUpdate=true;}
+  if(m.normalMap!==lensRings()){m.normalMap=lensRings();m.normalScale.set(.8,.8);m.map=m.emissiveMap=lensTones();m.needsUpdate=true;}
  }else if(kind==='tyre'){m.envMapIntensity=p.tyreEnv;
   // The tyre's bead and the rim's barrel are the same surface in the GLB (both double sided): seen inside the barrel
   // up close they fought pixel by pixel, a glittering band that changed as the car turned (the car screen, 10-24). A

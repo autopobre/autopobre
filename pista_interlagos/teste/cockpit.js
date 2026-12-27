@@ -3,6 +3,7 @@ import {EFFECT_LIGHT} from './weather.js';
 import {mergeGeometries} from 'three/addons/utils/BufferGeometryUtils.js';
 import {mergeStill} from './car-lod.js';
 import {steeringWheelAngle} from './driver-rig.js';
+import {mirrorGlass} from './side-mirrors.js';
 import {GATE} from './driver-controls.js';
 import {clamp} from './physics.js';
 import {createFamilyPhone} from './family-phone.js';
@@ -324,7 +325,7 @@ export function createCockpit(renderer){
  buildRearCabin(kit);
  // Functional rear-view mirror: the texture is filled by the game renderer (main.js: with the trunk lid open, a picture
  // of its own, the door mirrors keep this one).
- const mirrorTarget=new THREE.WebGLRenderTarget(1020,170),mirrorMaterial=new THREE.MeshBasicMaterial({map:mirrorTarget.texture,toneMapped:false});
+ const mirrorTarget=new THREE.WebGLRenderTarget(1020,170),mirrorMaterial=mirrorGlass(new THREE.MeshBasicMaterial({map:mirrorTarget.texture,toneMapped:false}));
  const mirror=panel([.34,1.33,.035]);box([0,0,0],[.58,.107,.023],m.plastic,mirror);
  const mirrorGeo=new THREE.PlaneGeometry(.555,.092);const uv=mirrorGeo.attributes.uv;for(let i=0;i<uv.count;i++)uv.setX(i,1-uv.getX(i));
  mesh(mirrorGeo,mirrorMaterial,[0,0,.014],mirror);

@@ -25,8 +25,8 @@ assert.deepEqual(Object.keys(CINEMATIC_FEATURES).sort(),['ao','lens','motionBlur
 // Médio is what phones had before the Gráficos tab, Alto what computers had.
 const medio=GRAPHICS_PRESETS.medio,alto=GRAPHICS_PRESETS.alto;
 assert.equal(autoLevel(true),'medio');assert.equal(autoLevel(false),'alto');
-assert.deepEqual([medio.resolution,medio.antialias,medio.post,medio.motionBlur,medio.water],[1,0,'lite',false,'simples']);
-assert.deepEqual([SHADOW_LEVELS[medio.shadows].size,SHADOW_LEVELS[medio.shadows].reach,SHADOW_LEVELS[medio.shadows].radius],[1024,55,2]);
+assert.deepEqual([medio.resolution,medio.antialias,medio.post,medio.motionBlur,medio.water],[1,1,'lite',false,'simples']);
+assert.deepEqual([SHADOW_LEVELS[medio.shadows].size,SHADOW_LEVELS[medio.shadows].reach,SHADOW_LEVELS[medio.shadows].radius],[2048,55,2]);for(const l of ["baixa","media","alta","ultra"])assert.ok(SHADOW_LEVELS[l].still>0&&SHADOW_LEVELS[l].still<=SHADOW_LEVELS[l].reach*.12,`${l}: what stands still is kept`);assert.deepEqual(["baixa","media","alta","ultra"].map(l=>!!SHADOW_LEVELS[l].thrown),[true,false,false,false],"only Médio's cars throw theirs on the ground");
 assert.deepEqual([VIEW_DISTANCES[medio.viewDistance].fog,VIEW_DISTANCES[medio.viewDistance].far],[[420,2400],6500]);
 assert.deepEqual(SCENERY_LEVELS[medio.scenery],{mobile:true,density:1,lod:80});assert.deepEqual(MIRROR_SIZES[medio.mirrors],[510,85]);
 assert.deepEqual([alto.resolution,alto.antialias,alto.post,alto.ao,alto.lens,alto.motionBlur,alto.water],[1.5,4,'full',true,true,true,'simples']);
@@ -103,17 +103,20 @@ assert.equal(loadingCadence.hz,144,'a long shader compilation does not extend ca
 const adapt=(frameSeconds,targetFps,min=.7,max=1.5)=>adaptivePixelRatio(1,{min,max,frameSeconds,targetFps});
 assert.ok(adapt(1/85,160)<1,'high-refresh target can trade pixels for speed');
 assert.ok(adapt(1/60,60)>1,'native refresh headroom recovers quality');
-assert.equal(adapt(1/53,60),1,'hysteresis avoids a resize for small changes');
+assert.equal(adapt(1/55,60),1,'hysteresis avoids a resize for small changes');
 assert.equal(adapt(1/30,60,1),1,'never below the floor');
 assert.equal(adapt(1/165,160,.7,1),1,'never above the selected density');
 assert.ok(adaptivePixelRatio(1,{min:.7,max:1.5,frameSeconds:1/80,gpuSeconds:.004,targetFps:160})>1,'CPU-bound frames do not needlessly blur the picture');
 assert.ok(adaptivePixelRatio(1,{min:.7,max:1.5,frameSeconds:1/80,gpuSeconds:.012,targetFps:160})<1,'GPU-bound frames trade pixels for speed');
-// Baixo (tight) steps down 10% over the GPU budget and up with 15% room; the other levels keep their old 22% and 6%.
-{const at=(gpu,tight)=>adaptivePixelRatio(1,{min:.5,max:1.5,frameSeconds:1/60,gpuSeconds:gpu/60,targetFps:60,tight});
- assert.ok(at(1.15,true)<1&&at(1.15,false)===1,'15% over: Baixo steps down, the others wait');
- assert.ok(at(.9,false)>1&&at(.9,true)===1,'10% under: the others step up, Baixo waits for more room');
- // Baixo holds its cap: frames missing it with the GPU busy most of the budget step down; CPU-bound frames do not.
- const missing=(gpu,frame)=>adaptivePixelRatio(1,{min:.5,max:1.5,frameSeconds:frame/60,gpuSeconds:gpu/60,targetFps:60,tight:true});
+// The step fits the load: far over goes a quarter down at once, near the budget nothing moves, headroom climbs gently.
+{const at=gpu=>adaptivePixelRatio(1,{min:.5,max:1.5,frameSeconds:1/60,gpuSeconds:gpu/60,targetFps:60});
+ assert.equal(at(2),.75,'twice the budget: a quarter down');assert.ok(at(1)<1&&at(1)>=.9,'at the budget: a small step');
+ for(const v of [.77,.85,.95])assert.equal(at(v),1,`${v} of the budget stays`);
+ assert.ok(at(.7)>1&&at(.7)<1.12&&at(.2)===1.12,'headroom: up, an eighth at most');
+ // The step lands inside the band where nothing moves (most of the time goes with the pixels), so it does not swing back.
+ for(const v of [1,1.2,1.5]){let r=1,load=v,n=0;while(n++<9){const next=adaptivePixelRatio(r,{min:.3,max:1,frameSeconds:1/60,gpuSeconds:load/60,targetFps:60});if(next===r)break;load=v*(.25+.75*next*next);r=next;}assert.ok(n<=6&&load<=.96,`settles from ${v}: ${n} steps, ${load}`);}
+ // Frames missing the cap with the GPU busy most of the budget step down; CPU-bound frames do not.
+ const missing=(gpu,frame)=>adaptivePixelRatio(1,{min:.5,max:1.5,frameSeconds:frame/60,gpuSeconds:gpu/60,targetFps:60});
  assert.ok(missing(.93,1.12)<1&&missing(.6,1.12)>=1&&missing(.93,1.05)===1,'frames missing the cap with a busy GPU');}
 assert.equal(normalizeGraphics({level:'alto',overrides:{materials:'baixo',targetFps:160,cameraMotion:0}}).overrides.targetFps,160);
 
@@ -176,7 +179,7 @@ assert.equal(resolveGraphics({level:'alto',overrides:{}},{touch:false,device:uhd
 assert.match(autoReason(false,uhd),/vídeo integrado/);assert.match(autoReason(false,rtx),/placa de vídeo/);assert.equal(autoReason(true,rtx),'celular');
 assert.match(autoReason(false,deviceOf(rtx.renderer,'medio')),/pesou/);
 assert.equal(lowerLevel('alto'),'medio');assert.equal(lowerLevel('baixo'),null);
-assert.equal(resolutionFloor('baixo',false),.5);assert.equal(resolutionFloor('medio',true),.6);assert.equal(resolutionFloor('alto',false),.7);
+assert.equal(resolutionFloor('baixo',false),.5);assert.equal(resolutionFloor('medio',true),.6);assert.equal(resolutionFloor('medio',false),.6);assert.equal(resolutionFloor('alto',false),.7);
 assert.equal(resolutionFloor('baixo',true),.6,'phones keep .6 even on Baixo');
 // The race watch: only a long, steady shortfall with dynamic resolution spent, once.
 const watch=(fps,seconds,floor=true,w=new FrameWatch())=>{let fired=0;for(let i=0;i<fps*seconds;i++)if(w.feed(1/fps,{target:60,floor}))fired++;return {fired,w};};
@@ -185,13 +188,13 @@ assert.equal(watch(30,30).fired,1,'30 FPS for half a minute at the floor steps d
 {const w=new FrameWatch();assert.equal(w.feed(5,{target:60}),false,'a pause or a load is no frame');assert.equal(watch(100,60,true,new FrameWatch()).fired,0);
  const fast=new FrameWatch();for(let i=0;i<165*30;i++)fast.feed(1/90,{target:165});assert.equal(fast.fired,false,'90 FPS on a 165 Hz screen is no reason to lower the level');}
 // Dynamic resolution's pace: a load that swings round the budget every few seconds changes the density a few times a
-// minute at most, a load far over the budget steps down at once, and the first steps down come in two windows.
+// minute at most, a load far over the budget steps down at once, and the first steps down come in two windows (a second).
 {const pace=new ResolutionPace();let ratio=.75,changes=0;
- for(let w=0;w<40;w++){const want=w%4<2?ratio-.1:ratio+.05,next=pace.decide(ratio,Math.max(.5,Math.min(.75,want)));if(next!==ratio){changes++;ratio=next;}}
- assert.ok(changes<=6,`${changes} changes in a minute of a swinging load`);
+ for(let w=0;w<120;w++){const want=w%12<6?ratio-.1:ratio+.05,next=pace.decide(ratio,Math.max(.5,Math.min(.75,want)));if(next!==ratio){changes++;ratio=next;}}
+ assert.ok(changes<=12,`${changes} changes in a minute of a swinging load`);
  const slow=new ResolutionPace();assert.equal(slow.decide(.75,.65),.75,'one slow window waits');assert.equal(slow.decide(.75,.65),.65,'two in a row step down');
  assert.equal(new ResolutionPace().decide(.75,.65,{far:true}),.65,'far over the budget: at once');
- const up=new ResolutionPace();up.since=0;for(let i=0;i<4;i++)assert.equal(up.decide(.6,.65),.6,'up waits for quick windows and time');
+ const up=new ResolutionPace();up.since=0;for(let i=0;i<5;i++)assert.equal(up.decide(.6,.65),.6,'up waits for quick windows and time');
  let raised=false;for(let i=0;i<4&&!raised;i++)raised=up.decide(.6,.65)===.65;assert.ok(raised,'a lasting headroom raises the density');}
 // The other cars' levels of detail: every choice has its distances, the light copy before the profile.
 for(const [value] of GRAPHICS_OPTIONS.carDetail.choices){const d=CAR_DETAIL[value];assert.ok(d&&d.near>0&&d.near<d.far,`carDetail ${value}`);}
@@ -202,6 +205,10 @@ for(const [key,option] of Object.entries(GRAPHICS_OPTIONS))if(!['fpsLimit','targ
 // Frame stats for the checks (debug-overlay.js record): 1% low and hitches.
 {const frames=[...Array(990).fill(16.7),...Array(10).fill(50)],s=frameStats(frames,frames.map(()=>4));
  assert.equal(s.frames,1000);assert.equal(s.low1,20);assert.equal(s.worst,50);assert.equal(s.hitches,10);assert.ok(Math.abs(s.fps-58.7)<.2,`average ${s.fps}`);assert.equal(s.cpu,4);}
+// Vertex colours come along when asked (the cabin behind the player's windows, car-batch.js), each one of the part's own.
+{const two=new THREE.SphereGeometry(1,60,40),n=two.attributes.position.count,c=new Float32Array(n*3);for(let i=0;i<n;i++)c[i*3+(two.attributes.position.getX(i)>0?0:2)]=1;two.setAttribute('color',new THREE.BufferAttribute(c,3));
+ const thin=clusterGeometry(two,{cell:.2,tint:true}),k=thin.attributes.color;assert.equal(k.count,thin.attributes.position.count);assert.ok(!clusterGeometry(two,{cell:.2}).attributes.color);
+ for(let i=0;i<k.count;i++){const x=thin.attributes.position.getX(i);assert.equal(k.getX(i)+k.getY(i)+k.getZ(i),1);if(Math.abs(x)>.2)assert.equal(k.getX(i),x>0?1:0);}}
 // The light copy of a rival (car-lod.js): far fewer triangles, the same size.
 {const sphere=new THREE.SphereGeometry(1,160,100),light=clusterGeometry(sphere,{cell:.08});sphere.computeBoundingBox();light.computeBoundingBox();
  assert.ok(light.index.count<sphere.index.count*.4,`${light.index.count/3} of ${sphere.index.count/3} triangles`);

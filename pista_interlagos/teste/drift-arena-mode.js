@@ -32,9 +32,10 @@ export class ArenaMode{
  }
  // The player's car on the arena (drift-physics.js DriftCar): the world under its wheels and round it.
  attach(car){this.car=car;car.world=this.world;car.tune?.(this.save.tune);}
- // Where the car comes in (a fresh start, R): the west end, at rest; every cone back in place.
+ // Where the car comes in (a fresh start, R): the west end, at rest; every cone back in place, and the bodywork straight
+ // (fresh, main.js: there is no box in here to beat it out).
  spawn(car=this.car){
-  this.stopDemo();
+  this.stopDemo();this.fresh?.();
   const s=this.challenge?.def.spawn??DRIFT_ARENA.spawn;car.relocate(s.x,s.y,NaN,s.heading);car.vx=car.vy=car.yaw=0;car.settle();car.awaitingStart=false;
   this.world.resetProps();this.score.reset();this.score.best=this.save.bestDrift;this.challenge?.reset();this.renderHud(true);
  }

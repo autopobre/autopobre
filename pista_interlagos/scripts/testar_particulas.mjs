@@ -15,6 +15,7 @@ import {TestCar,SUSPENSION_WHEELS} from '../teste/physics.js';
 import {kerbSegment,surfaceKind} from '../teste/kerb-contact.js';
 import {createVergeVegetation,WAKE_CARS} from '../teste/verge-vegetation.js';
 import {buildTrackField,looseGround} from '../teste/landscape.js';
+import {groundProfile,groundToneUniforms} from '../teste/ground-textures.js';
 import {fitGround,groundHeight} from '../teste/track-clearance.js';
 
 // --- Levels: every choice of the knob has a profile, heavier choices never switch anything off.
@@ -246,14 +247,13 @@ assert.equal(s.size,s.capacity+s.extra);s.dispose();
 
 // --- The verge grass: one material for every block, at most WAKE_CARS cars, a new program key.
 const field=buildTrackField(data),fit=fitGround(data),ground=(x,y)=>groundHeight(data.terrain,fit.heights,x,y);
-const verge=createVergeVegetation({data,field,ground,density:1,lod:130}),grass=verge.root.children[0].material;
-assert.equal(grass.customProgramCacheKey(),'verge-blades-v3','a new program for the wake');
+const verge=createVergeVegetation({data,field,ground,tone:groundToneUniforms(groundProfile(data)),atlas:new THREE.Texture()}),grass=verge.root.children[0].material;
 verge.setCars(Array.from({length:9},(_,k)=>({x:k,y:2*k,vx:30,vy:-4})));
 assert.equal(grass.userData.wake.vergeCarCount.value,WAKE_CARS);assert.deepEqual(grass.userData.wake.vergeCars.value[3].toArray(),[3,-6,30,4],'world x/z and velocity');
 verge.setCars([]);assert.equal(verge.wakeInfo().cars,0);
 const shader={uniforms:{},vertexShader:THREE.ShaderLib.physical.vertexShader,fragmentShader:THREE.ShaderLib.physical.fragmentShader};grass.onBeforeCompile(shader);
 assert(shader.vertexShader.includes(`uniform vec4 vergeCars[${WAKE_CARS}]`)&&shader.uniforms.vergeCars===grass.userData.wake.vergeCars,'the wake uniforms reach the shader');
-assert(verge.root.children.every(m=>m.material===grass&&!m.castShadow),'one shared material, no shadow draws');
+assert(verge.root.children.every(m=>m.material.userData.wake===grass.userData.wake&&!m.castShadow),'one wake for all, no shadow draws');
 verge.dispose?.();field.texture.dispose();
 
 console.log(JSON.stringify({motes:perLevel,wrapChecks:500,streak:+streak.length().toFixed(3),rivalDust:'ok',grassCars:WAKE_CARS}));

@@ -1,3 +1,4 @@
+import {straightened} from './car-dents.js';
 import * as THREE from 'three';
 import {mergeGeometries} from 'three/addons/utils/BufferGeometryUtils.js';
 import {FANS,strapPath} from './immersive-state.js';
@@ -14,7 +15,7 @@ import {createBrakeLights,sharedBrakeLights} from './brake-lights.js';
 import {createHeadlights,sharedHeadlights,lampSetFor} from './headlights.js';
 import {podiumBanner,podiumPlate,podiumRibbon,signBoard} from './pit-textures.js';
 import {fuscaCar,rivalCabin,rivalTemplate,FUSCA_PROFILE,FUSCA_SEAT} from './fusca.js';
-import {finishMaterial,setCarDirt,setCarTone} from './car-finish.js';
+import {finishMaterial,paintPigment,setCarDirt,setCarTone} from './car-finish.js';
 import {carContact} from './contact-shadows.js';
 import {midLevel,sharedMidShapes} from './car-lod.js';
 import {trunkInside,showTrunkInside,liveryPlates,liveryMaterial,sharedLivery,LIVERY_SLOTS,liveryLook,rimMaterial,sharedRims,RIM_STYLES} from './car-livery.js';
@@ -38,7 +39,7 @@ export const LIVERY_99=/^(Adesivo|Decal_|Pilotos_99_parabrisa|Invent_parabrisa|J
 export const TEAM_PAINTS=Object.freeze(['Pintura_preta','Faixa_amarela']);
 export const teamPaint=(cache,{color,stripe,finish=null,dirt=null,tone=null})=>m=>{
  if(!TEAM_PAINTS.includes(m.name))return m;
- if(!cache.has(m)){const c=m.clone(),body=m.name==='Pintura_preta';c.color.setHex(body?color:stripe);if(body&&finish)Object.assign(c,finish);finishMaterial(c,{rosterFinish:body?finish:null});if(dirt)setCarDirt(c,...dirt);if(body&&tone)setCarTone(c,...tone);cache.set(m,c);}
+ if(!cache.has(m)){const c=m.clone(),body=m.name==='Pintura_preta';paintPigment(c.color.setHex(body?color:stripe));if(body&&finish)Object.assign(c,finish);finishMaterial(c,{rosterFinish:body?finish:null});if(dirt)setCarDirt(c,...dirt);if(body&&tone)setCarTone(c,...tone);cache.set(m,c);}
  return cache.get(m);
 };
 // A rival's grime, by its number: light, more on some cars than others (about one in five nearly clean), each its
@@ -46,6 +47,8 @@ export const teamPaint=(cache,{color,stripe,finish=null,dirt=null,tone=null})=>m
 export const rivalDirt=number=>{let h=7;for(const ch of String(number))h=(h*31+ch.charCodeAt(0))%1000003;const a=(h%997)/997,b=(h%613)/613;return [a<.2?.08:.22+.4*(a-.2),b*40];};
 // The number plates in numberPlates' order: both rear quarters, the roof, the tail.
 export const PLATE_NAMES=Object.freeze(['Numero_lateral_','Numero_lateral_','Numero_teto_','Numero_traseiro_']);
+// What of a close rival throws its shadow, by material (rivalCar).
+const RIVAL_SHADOW=/^(Pintura_preta|Branco|Metal_escuro|Chapa_fechamento_V04|Pneu_slick_borracha|Aluminio_rodas)$/;
 // The middle level of detail (car-lod.js midLevel): the team's paint keeps its own materials; the cabin, the engine
 // bay, the lamps' reflectors (behind their lenses) and the brake discs behind the rims stay out (by material or group
 // name), as the driver does. The floor pan (Metal_escuro) stays: from a low camera the road showed under the bumpers.
@@ -228,7 +231,7 @@ export class ImmersiveVisuals {
   this.tankTethers=new THREE.LineSegments(new THREE.BufferGeometry().setAttribute('position',new THREE.BufferAttribute(new Float32Array(12),3)),new THREE.LineBasicMaterial({color:0x594f3e}));this.damage.add(this.tankTethers);
   this.crackCanvas=document.createElement('canvas');this.crackCanvas.width=1024;this.crackCanvas.height=512;this.crackTexture=new THREE.CanvasTexture(this.crackCanvas);
   const glassGeometry=new THREE.BufferGeometry();glassGeometry.setAttribute('position',new THREE.Float32BufferAttribute([.643,.927,-.66,.643,.927,.66,.295,1.333,-.59,.295,1.333,.59],3));glassGeometry.setAttribute('uv',new THREE.Float32BufferAttribute([0,0,1,0,0,1,1,1],2));glassGeometry.setIndex([0,1,2,2,1,3]);glassGeometry.computeVertexNormals();
-  this.crackedGlass=new THREE.Mesh(glassGeometry,new THREE.MeshBasicMaterial({map:this.crackTexture,transparent:true,side:THREE.DoubleSide,depthWrite:false,opacity:.9}));this.damage.add(this.crackedGlass);this.lastGlass=-1;
+  this.crackedGlass=new THREE.Mesh(glassGeometry,new THREE.MeshBasicMaterial({map:this.crackTexture,transparent:true,side:THREE.DoubleSide,depthWrite:false,opacity:.9}));this.damage.add(this.crackedGlass);this.lastGlass=-1;this.crash=0;
   // The part flying off the car ahead (flying-parts.js; immersive-mode.js hazards moves it).
   this.flying=createFlyingParts();this.debris=this.flying.root;this.root.add(this.debris);
   const leakGeometry=new THREE.BufferGeometry();leakGeometry.setAttribute('position',new THREE.BufferAttribute(new Float32Array(240*3),3));this.leak=new THREE.Points(leakGeometry,new THREE.PointsMaterial({color:0x4b341b,size:.22,transparent:true,opacity:.55,depthWrite:false}));this.leak.frustumCulled=false;this.root.add(this.leak);this.leakCount=0;this.leakCursor=0;this.leakTimer=0;
@@ -359,7 +362,7 @@ export class ImmersiveVisuals {
  }
  // The team's own Opala for the paddock: the player's model, livery and cage.
  ownCar(template){
-  if(!template)return this.car(0x151515,'99');const root=template.clone(true),structure=this.carRoot.getObjectByName('Estrutura_cabine_V04');if(structure)root.add(structure.clone(true));shutOpenings(root);
+  if(!template)return this.car(0x151515,'99');const root=straightened(template.clone(true)),structure=this.carRoot.getObjectByName('Estrutura_cabine_V04');if(structure)root.add(straightened(structure.clone(true)));shutOpenings(root);
   root.traverse(o=>{if(o.isMesh){o.castShadow=true;o.receiveShadow=true;}});
   // Parked in the garage and walked round, it carries the player's whole cockpit, still (cockpit.js
   // outsideCopy), not the light interior of the rivals.
@@ -413,13 +416,13 @@ export class ImmersiveVisuals {
  // (FAR_PROFILE's fields; the Fusca's, fusca.js FUSCA_PROFILE, whose fenders take the second colour).
  // tone: a two-tone's lower colour ([colour, height], car-livery.js), the body below it in that colour.
  farProxy(color,p=FAR_PROFILE,second=color,tone=null){
-  const paint=new THREE.Color().setHex(color),parts=[];
+  const paint=paintPigment(new THREE.Color().setHex(color)),parts=[];
   const add=(geometry,rgb)=>{let g=geometry.index?geometry.toNonIndexed():geometry;for(const key of Object.keys(g.attributes))if(key!=='position'&&key!=='normal')g.deleteAttribute(key);const c=new Float32Array(g.attributes.position.count*3);for(let i=0;i<c.length;i+=3){c[i]=rgb.r;c[i+1]=rgb.g;c[i+2]=rgb.b;}g.setAttribute('color',new THREE.BufferAttribute(c,3));parts.push(g);};
   const profile=(points,width,rgb)=>{const shape=new THREE.Shape(points.map(([x,y])=>new THREE.Vector2(x,y)));add(new THREE.ExtrudeGeometry(shape,{depth:width,bevelEnabled:false}).translate(0,0,-width/2),rgb);};
   profile(p.body,p.width,paint);
   // Stretched .5% along about its middle: its tail and nose walls stand ~1 cm clear of the body's (coplanar, they z-fought).
-  if(tone){const lower=clipBelow(p.body,tone[1]),xs=lower.map(q=>q[0]),mid=(Math.min(...xs)+Math.max(...xs))/2;if(lower.length>2)profile(lower.map(([x,y])=>[mid+(x-mid)*1.005,y]),p.width+.02,new THREE.Color().setHex(tone[0]));}
-  for(const fender of p.fenders??[])profile(fender,p.width+.02,new THREE.Color().setHex(second));
+  if(tone){const lower=clipBelow(p.body,tone[1]),xs=lower.map(q=>q[0]),mid=(Math.min(...xs)+Math.max(...xs))/2;if(lower.length>2)profile(lower.map(([x,y])=>[mid+(x-mid)*1.005,y]),p.width+.02,paintPigment(new THREE.Color().setHex(tone[0])));}
+  for(const fender of p.fenders??[])profile(fender,p.width+.02,paintPigment(new THREE.Color().setHex(second)));
   profile(p.glass,p.width+.02,new THREE.Color(.02,.025,.03));
   const tyre=new THREE.Color(.025,.025,.025),trim=new THREE.Color(.05,.05,.05),r=p.wheel,{tail,head}=p;
   for(const x of p.axles)for(const z of [-p.track,p.track])add(new THREE.CylinderGeometry(r,r,.26,8).rotateX(Math.PI/2).translate(x,r,z),tyre);
@@ -449,9 +452,15 @@ export class ImmersiveVisuals {
   const mid=midLevel({detail,root,keep:MID_KEEP,skip:MID_SKIP,wheels,radius,material:this.materials.farCar,cache:this.midShapes??=new Map(),key});
   // The numbers and stickers on the body (decals drawn over it) show on the light level too: meshes of its own over the
   // same shapes and materials (the close model keeps its own, where the rest of the game looks for them).
-  root.updateMatrixWorld(true);const inverse=root.matrixWorld.clone().invert();
+  root.updateMatrixWorld(true);const inverse=root.matrixWorld.clone().invert(),stickers=[];
   detail.traverse(o=>{if(!o.isMesh||!(o.renderOrder>0)||!/^(Numero_|Raio_)/.test(o.name))return;const copy=new THREE.Mesh(o.geometry,o.material);
-   Object.assign(copy,{name:'Rival_medio_'+o.name,renderOrder:o.renderOrder,receiveShadow:o.receiveShadow});copy.matrix.multiplyMatrices(inverse,o.matrixWorld).decompose(copy.position,copy.quaternion,copy.scale);mid.add(copy);});
+   Object.assign(copy,{name:'Rival_medio_'+o.name,renderOrder:o.renderOrder,receiveShadow:o.receiveShadow});copy.matrix.multiplyMatrices(inverse,o.matrixWorld).decompose(copy.position,copy.quaternion,copy.scale);stickers.push(copy);});
+  // Those of one material (a team's two flanks, roof and tail) in one draw: a dozen cars at this distance drew 48.
+  const first=stickers[0],keys=o=>Object.keys(o.geometry.attributes).sort().join();
+  if(stickers.length>1&&stickers.every(o=>o.material===first.material&&o.renderOrder===first.renderOrder&&!!o.geometry.index===!!first.geometry.index&&keys(o)===keys(first))){
+   const parts=stickers.map(o=>{o.updateMatrix();return o.geometry.clone().applyMatrix4(o.matrix);}),merged=mergeGeometries(parts,false);parts.forEach(g=>g.dispose());
+   if(merged){const one=new THREE.Mesh(merged,first.material);Object.assign(one,{name:first.name,renderOrder:first.renderOrder,receiveShadow:first.receiveShadow});stickers.splice(0,stickers.length,one);}}
+  if(stickers.length)mid.add(...stickers);
   if(lamps)mid.add(lamps);root.add(mid);root.userData.mid=mid;
   // A close model out of the scene graph (detailLevel) is still found by name and walked, as when it was in.
   root.getObjectByName=function(name){return THREE.Object3D.prototype.getObjectByName.call(this,name)??(this.userData.detail&&!this.userData.detail.parent?this.userData.detail.getObjectByName(name):undefined);};
@@ -501,7 +510,7 @@ export class ImmersiveVisuals {
  // three.js's sprite quad.
  disposeCar(obj,template){
   if(obj.userData.detail&&!obj.userData.detail.parent)obj.add(obj.userData.detail);
-  const keep=new Set(),hold=root=>root?.traverse(o=>{if(o.geometry)keep.add(o.geometry);for(const m of [o.material??[]].flat())keep.add(m);});
+  const keep=new Set(),hold=root=>root?.traverse(o=>{if(o.geometry)keep.add(o.geometry).add(o.geometry.userData.intact??o.geometry);for(const m of [o.material??[]].flat())keep.add(m);});
   hold(template);hold(this.carRoot.getObjectByName('Estrutura_cabine_V04'));
   for(const r of [...(this.plateShapes?.get(template)??[]),...Object.values(this.materials),...sharedBrakeLights(),...sharedHeadlights(),...sharedDriverMaterials(),...sharedLivery(),...sharedRims(),...sharedMidShapes(this.midShapes??new Map())])keep.add(r);
   obj.traverse(o=>{if(o.geometry&&!o.isSprite&&!keep.has(o.geometry))o.geometry.dispose();for(const m of [o.material??[]].flat())if(!keep.has(m)){if(m.map?.isCanvasTexture)m.map.dispose();m.dispose();}});
@@ -513,8 +522,8 @@ export class ImmersiveVisuals {
  // another car; color then only tints the distant model and the driver's suit).
  rivalCar(template,color,number,name='',{driven=false,stripe=0xe4e4d5,finish=null,livery99=false,dirt=false}={}){
   if(!template)return this.car(color,number);
-  const root=template.clone(true),materials=new Map(),pivots=[],look=livery99?{tone:null,rim:null}:liveryLook(number);
-  const structure=this.carRoot.getObjectByName('Estrutura_cabine_V04');if(structure)root.add(structure.clone(true));
+  const root=straightened(template.clone(true)),materials=new Map(),pivots=[],look=livery99?{tone:null,rim:null}:liveryLook(number);
+  const structure=this.carRoot.getObjectByName('Estrutura_cabine_V04');if(structure)root.add(straightened(structure.clone(true)));
   for(const name of HIDDEN_ON_RIVALS)root.getObjectByName(name)?.removeFromParent();shutOpenings(root);root.add(this.lightInterior({wheel:!driven}));
   const inside=[];root.traverse(o=>{if(o.isMesh&&o.userData.interno)inside.push(o);});inside.forEach(o=>o.removeFromParent());
   root.traverse(o=>{
@@ -538,7 +547,10 @@ export class ImmersiveVisuals {
   for(const batch of batches.values()){const geometry=mergeGeometries(batch.geometries,false);if(geometry){const mesh=new THREE.Mesh(geometry,batch.material);mesh.castShadow=!batch.material.transparent||batch.material.opacity>=.95;mesh.receiveShadow=true;root.add(mesh);batch.objects.forEach(o=>o.removeFromParent());}batch.geometries.forEach(g=>g.dispose());}
   // Level of detail: beyond ~40 m the car is one vertex-coloured mesh (one draw call).
   const detail=new THREE.Group();detail.name='Rival_detalhe';while(root.children.length)detail.add(root.children[0]);root.add(detail);
-  if(driven){const driver=createRivalDriver({color,number});detail.add(driver.root);root.userData.driver=driver;}
+  if(driven){const driver=createRivalDriver({color,number});detail.add(driver.root);root.userData.driver=driver;driver.root.traverse(o=>{o.castShadow=false;});}
+  // Its shadow is the shell's: the body, what closes it below and the wheels. The cage, the cabin and the driver under
+  // the roof, the seals, hoses and discs threw theirs inside it, some thirty draws of the sun's map for every car close by.
+  detail.traverse(o=>{if(o.isMesh&&o.castShadow&&![o.material].flat().some(m=>RIVAL_SHADOW.test(m.name)))o.castShadow=false;});
   const far=this.farProxy(color,FAR_PROFILE,color,look.tone);root.add(far);root.userData.detail=detail;root.userData.far=far;
   // Brake lights on both levels of detail, lit while its driver brakes (userData.brake).
   const lamps=[createBrakeLights(),createBrakeLights({far:true}),createBrakeLights()];detail.add(lamps[0]);far.add(lamps[1]);root.userData.brake=v=>{for(const l of lamps)l.userData.set(v);};
@@ -651,8 +663,23 @@ export class ImmersiveVisuals {
  nearestFan(){let best=-1,d=2.5;this.fans.forEach((f,i)=>{if(!f.person.visible)return;const distance=this.hero.position.distanceTo(f.pos);if(distance<d){best=i;d=distance;}});this.nearSocial=best;return best;}
  // gift: what went into the kitty (the fan's own gift scaled by the supporters' morale, immersive-state.js gift).
  showDonation(index,gift){const f=this.fans[index];if(f){f.cheerUntil=this.time+2.3;f.dollar.visible=false;f.reaction.visible=true;const m=f.reaction.material;m.map.dispose();m.map=this.labelTexture('HAHA! + R$ '+gift,...REACTION);}}
- drawCracks(value){
-  if(value===this.lastGlass)return;this.lastGlass=value;const ctx=this.crackCanvas.getContext('2d');ctx.clearRect(0,0,1024,512);
+ // crash: how much of it a blow to the car did (the frame twisted: long cracks run from its lower edge up across the
+ // glass, a star where they start), value: what the parts of the car ahead did (the story's stars).
+ drawCracks(value,crash=0){
+  const key=value+crash*10;if(key===this.lastGlass)return;this.lastGlass=key;const ctx=this.crackCanvas.getContext('2d');ctx.clearRect(0,0,1024,512);
+  if(crash>0){
+   let seed=31+Math.round(crash*900);const rand=()=>{seed=(Math.imul(seed,1664525)+1013904223)>>>0;return seed/4294967296;};ctx.lineCap='round';
+   for(let k=0,n=1+Math.round(crash*4);k<n;k++){
+    const x0=130+(k%2?rand()*300+430:rand()*340),y0=440-rand()*70;
+    for(let ray=0;ray<7;ray++){
+     let x=x0,y=y0,a=-Math.PI*(.08+.84*(ray+rand()*.8)/7),left=(ray%3?70:230)+rand()*(ray%3?90:240)*(.6+crash);ctx.beginPath();ctx.moveTo(x,y);
+     while(left>0){const l=9+rand()*22;a+=(rand()-.5)*.34;x+=Math.cos(a)*l;y+=Math.sin(a)*l;left-=l;ctx.lineTo(x,y);}
+     ctx.strokeStyle='rgba(20,28,32,.35)';ctx.lineWidth=3.4;ctx.stroke();ctx.strokeStyle='rgba(231,247,252,.92)';ctx.lineWidth=1.9;ctx.stroke();
+    }
+    for(let ring=1;ring<3;ring++){ctx.beginPath();for(let j=0;j<=9;j++){const a=-Math.PI*j/9,r=ring*15+rand()*9;const px=x0+Math.cos(a)*r,py=y0+Math.sin(a)*r;j?ctx.lineTo(px,py):ctx.moveTo(px,py);}ctx.strokeStyle='rgba(231,247,252,.8)';ctx.lineWidth=1.5;ctx.stroke();}
+   }
+   ctx.clearRect(0,0,1024,185);
+  }
   let seed=99;const rand=()=>{seed=(Math.imul(seed,1664525)+1013904223)>>>0;return seed/4294967296;};
   for(let hit=0;hit<Math.ceil(value*5);hit++){
    const x=150+rand()*720,y=90+rand()*300;ctx.strokeStyle='rgba(231,247,252,.88)';ctx.lineWidth=1.6;
@@ -679,7 +706,10 @@ export class ImmersiveVisuals {
  restoreGraph(){this.park(false);for(const o of new Set([...this.rivals,...(this.rosterCars??[]),...(this.fuscaCars??[]),this.opala99,this.fusca99]))if(o?.userData.detail&&!o.userData.detail.parent)o.add(o.userData.detail);}
  // A name tag right at the camera (a watched car's chase view on the grid, the car behind it) would fill the screen: off
  // within TAG_NEAR metres of it.
- updateFree(rivals,dt,camera=null){this.time+=dt;this.dress('proprio');this.leoDoor?.scale.setScalar(1);this.root.visible=true;this.damage.visible=false;this.carRoot.visible=!this.hideOwn;this.park(true);for(const child of this.root.children)child.visible=this.rivals.includes(child);const focus=this.focus??this.carRoot.position,short=rivals.length<this.rivals.length;this.rivals.forEach((obj,i)=>{const r=short?rivals.find(r=>r.rosterIndex===i):rivals[i];if(!r||obj.userData.hidden){obj.visible=false;return;}const c=r.car;if(obj.userData.nameLabel)obj.userData.nameLabel.visible=Math.hypot(c.x-focus.x,c.y+focus.z)<45&&!(camera&&Math.hypot(c.x-camera.position.x,c.y+camera.position.z)<TAG_NEAR);this.setCarPose(obj,c);this.lean(obj,c);this.detailLevel(obj);if(obj.userData.seeThrough)this.seeThrough(obj);obj.userData.brake?.(r.input?.brake??0);obj.userData.driver?.update(c,dt,obj.userData.detail.visible);if(obj.userData.detail?.visible!==false)for(const w of obj.userData.wheels||[])w.obj.quaternion.copy(w.base).multiply(wheelSpin.setFromAxisAngle(SPIN_AXIS,-c.spin));if(!obj.userData.seeThrough)this.groundContact(obj,c);});}
+ updateFree(rivals,dt,camera=null){this.time+=dt;this.dress('proprio');this.leoDoor?.scale.setScalar(1);this.root.visible=true;
+  // Of the story's damage only the cracked windscreen, after a hard blow (race-bodywork.js crash, 0 to 1).
+  this.damage.visible=this.crash>0;if(this.crash>0){this.tank.visible=this.tankTethers.visible=false;this.crackedGlass.visible=true;this.drawCracks(0,this.crash);}
+  this.carRoot.visible=!this.hideOwn;this.park(true);for(const child of this.root.children)child.visible=this.rivals.includes(child);const focus=this.focus??this.carRoot.position,short=rivals.length<this.rivals.length;this.rivals.forEach((obj,i)=>{const r=short?rivals.find(r=>r.rosterIndex===i):rivals[i];if(!r||obj.userData.hidden){obj.visible=false;return;}const c=r.car;if(obj.userData.nameLabel)obj.userData.nameLabel.visible=Math.hypot(c.x-focus.x,c.y+focus.z)<45&&!(camera&&Math.hypot(c.x-camera.position.x,c.y+camera.position.z)<TAG_NEAR);this.setCarPose(obj,c);this.lean(obj,c);this.detailLevel(obj);if(obj.userData.seeThrough)this.seeThrough(obj);obj.userData.brake?.(r.input?.brake??0);obj.userData.driver?.update(c,dt,obj.userData.detail.visible);if(obj.userData.detail?.visible!==false)for(const w of obj.userData.wheels||[])w.obj.quaternion.copy(w.base).multiply(wheelSpin.setFromAxisAngle(SPIN_AXIS,-c.spin));if(!obj.userData.seeThrough)this.groundContact(obj,c);});}
  // A car drawn see-through in a multiplayer room (multiplayer.js linkGhosts puts its copy of the ghost's shell on it):
  // its own levels of detail hidden, its name over it still.
  seeThrough(obj){const u=obj.userData;for(const level of [u.detail,u.mid,u.far])if(level)level.visible=false;}
@@ -714,7 +744,7 @@ export class ImmersiveVisuals {
   this.tank.visible=!!state.tankDetached;
   this.tank.position.set(state.tankDetached?-2.22:-1.56,state.tankDetached?.06+Math.abs(Math.sin(this.time*29))*.025:.19,state.tankDetached?Math.sin(this.time*8)*.08:0);this.tank.rotation.set(state.tankDetached?.12:0,0,state.tankDetached?-.19:0);
   this.tankTethers.visible=state.tankDetached;const ta=this.tankTethers.geometry.attributes.position;for(let i=0;i<2;i++){ta.setXYZ(i*2,-1.6,.24,(i-.5)*.6);ta.setXYZ(i*2+1,this.tank.position.x+.24,this.tank.position.y,(i-.5)*.6);}ta.needsUpdate=true;
-  this.drawCracks(state.glass);this.crackedGlass.visible=state.glass>0;
+  this.drawCracks(state.glass,this.crash);this.crackedGlass.visible=state.glass+this.crash>0;
   if(state.tankDetached&&state.fuel>0&&!staged){this.leakTimer+=dt;if(this.leakTimer>.08){this.leakTimer=0;const x=car.x-Math.cos(car.heading)*2.3,y=car.y-Math.sin(car.heading)*2.3,p=car.sample(x,y);this.leak.geometry.attributes.position.setXYZ(this.leakCursor,x,p.z+.002,-y);this.leakCursor=(this.leakCursor+1)%240;this.leakCount=Math.min(240,this.leakCount+1);this.leak.geometry.attributes.position.needsUpdate=true;this.leak.geometry.setDrawRange(0,this.leakCount);}}
   this.leak.visible=!staged;const flying=!!projectile&&state.phase==='race';this.flying.show(flying?projectile.part:null);if(flying){this.debris.position.copy(projectile.pos);this.debris.quaternion.setFromAxisAngle(projectile.axis,projectile.spin);}
   const towing=['tow','snag'].includes(state.phase);this.truck.visible=towing||state.phase==='broken';this.strap.visible=towing;
@@ -802,16 +832,19 @@ export class ImmersiveVisuals {
  }
  podiumControls(){
   if(this.podiumKeys||typeof document==='undefined')return;
+  this.podiumListeners=new AbortController();const {signal}=this.podiumListeners;
   const keys=this.podiumKeys=new Set(),view=document.getElementById('view'),active=()=>!!this.podiumView&&this.podium.visible,moves=['KeyW','KeyA','KeyS','KeyD','ArrowUp','ArrowDown','ArrowLeft','ArrowRight'];
-  document.addEventListener('keydown',e=>{if(active()&&moves.includes(e.code))keys.add(e.code);});
-  document.addEventListener('keyup',e=>keys.delete(e.code));addEventListener('blur',()=>keys.clear());
-  view?.addEventListener('pointerdown',e=>{if(active())this.podiumDrag={id:e.pointerId,x:e.clientX,y:e.clientY};});
+  document.addEventListener('keydown',e=>{if(active()&&moves.includes(e.code))keys.add(e.code);},{signal});
+  document.addEventListener('keyup',e=>keys.delete(e.code),{signal});addEventListener('blur',()=>keys.clear(),{signal});
+  view?.addEventListener('pointerdown',e=>{if(active())this.podiumDrag={id:e.pointerId,x:e.clientX,y:e.clientY};},{signal});
   view?.addEventListener('pointermove',e=>{const d=this.podiumDrag;if(!d||d.id!==e.pointerId||!active()||document.pointerLockElement===view)return;const v=this.podiumView;
-   v.yaw-=(e.clientX-d.x)*.005;v.pitch=Math.max(-.12,Math.min(1.35,v.pitch+(e.clientY-d.y)*.004));d.x=e.clientX;d.y=e.clientY;});
-  addEventListener('pointerup',e=>{if(this.podiumDrag?.id===e.pointerId)this.podiumDrag=null;});
-  document.addEventListener('mousemove',e=>{if(!active()||document.pointerLockElement!==view)return;const v=this.podiumView;v.yaw-=e.movementX*.0032;v.pitch=Math.max(-.12,Math.min(1.35,v.pitch+e.movementY*.0028));});
-  view?.addEventListener('wheel',e=>{if(active())this.podiumView.distance=Math.max(1.2,Math.min(45,this.podiumView.distance*(e.deltaY>0?1.15:1/1.15)));},{passive:true});
+   v.yaw-=(e.clientX-d.x)*.005;v.pitch=Math.max(-.12,Math.min(1.35,v.pitch+(e.clientY-d.y)*.004));d.x=e.clientX;d.y=e.clientY;},{signal});
+  addEventListener('pointerup',e=>{if(this.podiumDrag?.id===e.pointerId)this.podiumDrag=null;},{signal});
+  document.addEventListener('mousemove',e=>{if(!active()||document.pointerLockElement!==view)return;const v=this.podiumView;v.yaw-=e.movementX*.0032;v.pitch=Math.max(-.12,Math.min(1.35,v.pitch+e.movementY*.0028));},{signal});
+  view?.addEventListener('wheel',e=>{if(active())this.podiumView.distance=Math.max(1.2,Math.min(45,this.podiumView.distance*(e.deltaY>0?1.15:1/1.15)));},{passive:true,signal});
  }
+ // The circuit goes (immersive-mode.js dispose): the podium's listeners with it.
+ dispose(){this.podiumListeners?.abort();}
 }
 // rivalCar and its helpers (light interior, number plates, distant model) without a circuit: the car
 // screen's studio (car-select.js). carRoot lends the cabin structure, as on track.

@@ -46,11 +46,13 @@ async function ring(spec,url,inside,order,stride=1,sea=null,under=null){
  image.colorSpace=THREE.SRGBColorSpace;image.anisotropy=4;
  // The photograph as it comes (as on the ground by the track), lit like the ground; within a few km its woods take a
  // grain of crowns and gaps (two noises over the dark green), which the distance then smooths away.
+ // A satellite's greens hold half the red of grass and woods seen from the ground: against the land by the track the
+ // plateau looked painted emerald. Their red comes up to the ground's (farLeaf).
  const material=new THREE.MeshLambertMaterial({name:'Vale_'+order,map:image,polygonOffset:true,polygonOffsetFactor:2+order*2,polygonOffsetUnits:4+order*4});
  material.onBeforeCompile=shader=>{
   shader.uniforms.sandstone={value:SANDSTONE};
   shader.vertexShader=shader.vertexShader.replace('#include <common>','#include <common>\nattribute vec2 steep;\nvarying vec2 vSteep;\nvarying vec3 vWorldP;').replace('#include <begin_vertex>','#include <begin_vertex>\nvSteep=steep;\nvWorldP=(modelMatrix*vec4(position,1.)).xyz;');
-  shader.fragmentShader=shader.fragmentShader.replace('#include <common>','#include <common>\nuniform vec3 sandstone;\nvarying vec2 vSteep;\nvarying vec3 vWorldP;\nfloat farHash(vec2 p){return fract(sin(dot(p,vec2(127.1,311.7)))*43758.5453);}\nfloat farNoise(vec2 p){vec2 i=floor(p),f=fract(p);f=f*f*(3.-2.*f);return mix(mix(farHash(i),farHash(i+vec2(1,0)),f.x),mix(farHash(i+vec2(0,1)),farHash(i+vec2(1,1)),f.x),f.y);}').replace('#include <map_fragment>','diffuseColor*=mix(texture2D(map,vMapUv),texture2D(map,vMapUv,3.5),vSteep.y);\nfloat farLum=dot(diffuseColor.rgb,vec3(.299,.587,.114)),farWoods=smoothstep(.004,.02,diffuseColor.g-diffuseColor.r)*(1.-smoothstep(.06,.15,farLum));\nfloat farNear=1.-smoothstep(1200.,4500.,length(vWorldP-cameraPosition));\ndiffuseColor.rgb*=1.+farNear*(farWoods*.6*(farNoise(vWorldP.xz/6.5)-.5)+.2*(farNoise(vWorldP.xz/21.)-.5));\ndiffuseColor.rgb=mix(diffuseColor.rgb,sandstone*(.7+.6*dot(diffuseColor.rgb,vec3(.333))),vSteep.x*.55);');
+  shader.fragmentShader=shader.fragmentShader.replace('#include <common>','#include <common>\nuniform vec3 sandstone;\nvarying vec2 vSteep;\nvarying vec3 vWorldP;\nfloat farHash(vec2 p){return fract(sin(dot(p,vec2(127.1,311.7)))*43758.5453);}\nfloat farNoise(vec2 p){vec2 i=floor(p),f=fract(p);f=f*f*(3.-2.*f);return mix(mix(farHash(i),farHash(i+vec2(1,0)),f.x),mix(farHash(i+vec2(0,1)),farHash(i+vec2(1,1)),f.x),f.y);}').replace('#include <map_fragment>','diffuseColor*=mix(texture2D(map,vMapUv),texture2D(map,vMapUv,3.5),vSteep.y);\nfloat farLum=dot(diffuseColor.rgb,vec3(.299,.587,.114)),farWoods=smoothstep(.004,.02,diffuseColor.g-diffuseColor.r)*(1.-smoothstep(.06,.15,farLum));\nfloat farNear=1.-smoothstep(1200.,4500.,length(vWorldP-cameraPosition));\ndiffuseColor.rgb*=1.+farNear*(farWoods*.6*(farNoise(vWorldP.xz/6.5)-.5)+.2*(farNoise(vWorldP.xz/21.)-.5));\nfloat farLeaf=max(0.,diffuseColor.g*.82-diffuseColor.r)*clamp(4.*(1.-diffuseColor.b/max(diffuseColor.g,1e-4)),0.,1.);\ndiffuseColor.rgb+=farLeaf*vec3(1.,.16,.1);\ndiffuseColor.rgb=mix(diffuseColor.rgb,sandstone*(.7+.6*dot(diffuseColor.rgb,vec3(.333))),vSteep.x*.55);');
  };
  // After the near ground (.25) and before the sea (.3): only what the nearer world leaves open is shaded. In sectors of
  // a quarter of the ring's span (perf-probe.js splitByCells): drawn whole, the rings sent all their triangles, those
@@ -59,7 +61,13 @@ async function ring(spec,url,inside,order,stride=1,sea=null,under=null){
  if(pieces.length>1){for(const piece of pieces){const part=new THREE.Mesh(piece,material);part.name='Vale_'+order;part.receiveShadow=false;part.renderOrder=.27;mesh.add(part);}g.dispose();}
  else{mesh.frustumCulled=false;mesh.receiveShadow=false;}
  mesh.renderOrder=.27;
- return {mesh,rect:{x0,y0,x1:x0+(nx-1)*step,y1}};
+ // The drawn ground at (x, y), on its triangles; null off it or under the ring inside.
+ const heightAt=(x,y)=>{
+  const u=(x-x0)/step,v=(y1-y)/step;if(!(u>=0&&v>=0&&u<=nx-1&&v<=ny-1))return null;const q=Math.min(cols.length-2,Math.floor(u/stride)),r=Math.min(rows.length-2,Math.floor(v/stride)),i0=cols[q],i1=cols[q+1],j0=rows[r],j1=rows[r+1],a=(u-i0)/(i1-i0),b=(v-j0)/(j1-j0);
+  const at=(i,j)=>j*nx+i,A=at(i0,j0),B=at(i1,j0),C=at(i0,j1),D=at(i1,j1),up=k=>pos[k*3+1];if(sunk[A]||sunk[B]||sunk[C]||sunk[D])return null;
+  return a+b<=1?up(A)+(up(B)-up(A))*a+(up(C)-up(A))*b:up(D)+(up(C)-up(D))*(1-a)+(up(B)-up(D))*(1-b);
+ };
+ return {mesh,heightAt,rect:{x0,y0,x1:x0+(nx-1)*step,y1}};
 }
 // url: the folder of the track's images (circuit.ground's); heights: the grid's heights as drawn (track-clearance.js
 // fitGround's; the track file's by default). Resolves to {root, stats} or null.
@@ -73,7 +81,7 @@ export async function createFarTerrain(data,url,{stride=1,heights=null}={}){
  // (A lake, meta.lake, lies wholly inside the grid: the rings are dry land at any height, the valley below Pampulha's dam
  // 10 to 40 m under the lake's level too.)
  const sea=data.meta.lake?null:data.meta.sea_level_m??null,medio=await ring(far.medio,url,grid,0,stride,sea,ground);root.add(medio.mesh);
- let vertices=far.medio.nx*far.medio.ny;
- if(far.longe){const longe=await ring(far.longe,url,medio.rect,1,stride,sea);root.add(longe.mesh);vertices+=far.longe.nx*far.longe.ny;}
- return {root,stats:{vertices}};
+ let vertices=far.medio.nx*far.medio.ny,longe=null;
+ if(far.longe){longe=await ring(far.longe,url,medio.rect,1,stride,sea);root.add(longe.mesh);vertices+=far.longe.nx*far.longe.ny;}
+ return {root,stats:{vertices},heightAt:(x,y)=>medio.heightAt(x,y)??longe?.heightAt(x,y)??null};
 }

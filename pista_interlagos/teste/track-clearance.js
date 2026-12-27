@@ -340,6 +340,24 @@ export function fitGround(data,limits=groundLimits(data)){
  return {heights:h,start,lock,stats:{limits:limits.count,driven,lowered,maxLowered,passes,residual,...(lock?{locked}:{})}};
 }
 
+// A bank steeper than the grid can follow (5 m nodes along a wall laid at an angle) comes out in folds, and lit node by
+// node they stood as a row of buttresses, one dark, one bright. The light on steep ground (rise over .3) is that of the
+// bank round it, some 12 m, counting only what is steep too, so its foot and its top stay sharp. The heights, and the
+// flat ground's light, are left as they are. vertex: the grid node's vertex (the same number when none is given).
+export function smoothBankNormals(geometry,t,vertex=null){
+ const normal=geometry.attributes.normal,{nx,ny,step}=t,n=nx*ny,at=g=>vertex?vertex[g]:g,gx=new Float32Array(n),gz=new Float32Array(n),rise=new Float32Array(n),steep=[];
+ for(let g=0;g<n;g++){const v=at(g),y=Math.max(.05,normal.getY(v));gx[g]=normal.getX(v)/y;gz[g]=normal.getZ(v)/y;rise[g]=Math.hypot(gx[g],gz[g]);if(rise[g]>.3)steep.push(g);}
+ const reach=Math.max(1,Math.min(4,Math.round(12/step))),spread=2*(reach*.55)**2;
+ for(const g of steep){
+  const i=g%nx,j=(g-i)/nx;let sum=0,x=0,z=0;
+  for(let b=Math.max(0,j-reach);b<=Math.min(ny-1,j+reach);b++)for(let a=Math.max(0,i-reach);a<=Math.min(nx-1,i+reach);a++){
+   const k=b*nx+a;if(rise[k]<.2)continue;const w=Math.exp(-((a-i)**2+(b-j)**2)/spread);sum+=w;x+=gx[k]*w;z+=gz[k]*w;
+  }
+  const m=Math.min(1,(rise[g]-.3)/.25),fx=gx[g]+(x/sum-gx[g])*m,fz=gz[g]+(z/sum-gz[g])*m,l=Math.hypot(fx,1,fz);normal.setXYZ(at(g),fx/l,1/l,fz/l);
+ }
+ normal.needsUpdate=true;return steep.length;
+}
+
 // Writes fitted heights into the GLB terrain (same grid) and re-triangulates it
 // along the fitted diagonal. Returns false when the mesh is not that grid.
 export function applyGroundHeights(geometry,data,heights){
@@ -356,6 +374,6 @@ export function applyGroundHeights(geometry,data,heights){
   const a=grid[j*t.nx+k],b=grid[j*t.nx+k+1],c=grid[(j+1)*t.nx+k+1],d=grid[(j+1)*t.nx+k];
   index[n++]=a;index[n++]=b;index[n++]=c;index[n++]=a;index[n++]=c;index[n++]=d;
  }
- geometry.index.needsUpdate=pos.needsUpdate=true;geometry.computeVertexNormals();geometry.computeBoundingBox();geometry.computeBoundingSphere();
+ geometry.index.needsUpdate=pos.needsUpdate=true;geometry.computeVertexNormals();smoothBankNormals(geometry,t,grid);geometry.computeBoundingBox();geometry.computeBoundingSphere();
  return true;
 }

@@ -13,15 +13,24 @@ import * as THREE from 'three';
 // that far, a little off for those very close. The glass is written with alpha -1: the film
 // look (cinematic.js) then keeps its ambient occlusion off it, which read the glass sunk in its
 // housing as a deep dark corner and left it about a third as bright as the rear-view mirror.
+// The rear camera's picture with the film look is light, as the main picture's is until its last pass; in the Simples look
+// (Baixo) it is drawn by the screen's own programs, so it comes with the screen's tone and colour code already in it
+// (main.js mirrorPicture): MIRROR_CODED 1, and every glass that shows it reads the light back out.
+export const MIRROR_CODED={value:0};
+const DECODE='uniform float mirrorCoded;\nvec3 mirrorLight(vec3 c){return mirrorCoded>.5?mix(c/12.92,pow((c+.055)/1.055,vec3(2.4)),step(vec3(.04045),c)):c;}\n';
+export function mirrorGlass(material){
+ material.onBeforeCompile=shader=>{shader.uniforms.mirrorCoded=MIRROR_CODED;shader.fragmentShader=DECODE+shader.fragmentShader.replace('#include <map_fragment>','diffuseColor.rgb*=mirrorLight(texture2D(map,vMapUv).rgb);');};
+ material.customProgramCacheKey=()=>'mirror-glass-v1';return material;
+}
 export const SIDE_MIRRORS=Object.freeze({outward:.12,down:-.02,widen:3.4,distance:14,reflectance:.82});
 const vertexShader=`attribute float edge;varying vec3 vWorld;varying float vEdge;
 void main(){vEdge=edge;vec4 world=modelMatrix*vec4(position,1.);vWorld=world.xyz;gl_Position=projectionMatrix*viewMatrix*world;}`;
-const fragmentShader=`uniform sampler2D map;uniform mat4 rearViewProjection;uniform vec3 glassNormal,glassCenter,centerRay;uniform float widen,distance,reflectance;
+const fragmentShader=DECODE+`uniform sampler2D map;uniform mat4 rearViewProjection;uniform vec3 glassNormal,glassCenter,centerRay;uniform float widen,distance,reflectance;
 varying vec3 vWorld;varying float vEdge;
 void main(){
  vec3 ray=reflect(normalize(vWorld-cameraPosition),glassNormal);ray=normalize(centerRay+(ray-centerRay)*widen);
  vec4 clip=rearViewProjection*vec4(glassCenter+ray*distance,1.);vec2 uv=clamp(clip.xy/max(clip.w,1e-3)*.5+.5,0.,1.);
- gl_FragColor=vec4(texture2D(map,uv).rgb*reflectance*(1.-.6*smoothstep(.9,1.,vEdge)),-1.);
+ gl_FragColor=vec4(mirrorLight(texture2D(map,uv).rgb)*reflectance*(1.-.6*smoothstep(.9,1.,vEdge)),-1.);
  #include <colorspace_fragment>
 }`;
 // The glass's outline in its plane, scaled to the unit square: a fan from the middle, `edge`
@@ -62,7 +71,7 @@ export class SideMirrors {
     const flat=points.map(p=>{w.subVectors(p,c);return new THREE.Vector2(w.dot(xAxis)/rx,w.dot(yAxis)/ry);});
     const inCar=new THREE.Matrix4().makeBasis(xAxis,yAxis,normal).setPosition(c.clone().addScaledVector(normal,ahead)).scale(new THREE.Vector3(rx,ry,1));
     const material=new THREE.ShaderMaterial({name:'Espelho_retrovisor_'+(side<0?'esquerdo':'direito'),vertexShader,fragmentShader,toneMapped:false,
-     uniforms:{map:{value:this.texture},rearViewProjection:{value:new THREE.Matrix4()},glassNormal:{value:new THREE.Vector3(-1,0,0)},glassCenter:{value:new THREE.Vector3()},centerRay:{value:new THREE.Vector3(-1,0,0)},
+     uniforms:{map:{value:this.texture},mirrorCoded:MIRROR_CODED,rearViewProjection:{value:new THREE.Matrix4()},glassNormal:{value:new THREE.Vector3(-1,0,0)},glassCenter:{value:new THREE.Vector3()},centerRay:{value:new THREE.Vector3(-1,0,0)},
       widen:{value:this.look.widen},distance:{value:this.look.distance},reflectance:{value:this.look.reflectance}}});
     const mesh=new THREE.Mesh(outlineGeometry(flat),material);mesh.name=material.name;
     // The glass rides the door: its pose in the door's frame.

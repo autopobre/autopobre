@@ -2,7 +2,7 @@ import * as THREE from 'three';
 import {numberSticker,bodyTriangles,bendOnBody} from './immersive-visuals.js';
 import {BRAKE_ON,TAIL_LIGHTS} from './brake-lights.js';
 import {FuscaCockpit} from './fusca-cockpit.js';
-import {finishCar,finishMaterial} from './car-finish.js';
+import {finishCar,finishMaterial,paintPigment} from './car-finish.js';
 import {prepareWheels} from './car-wheels.js';
 import {OPENINGS} from './car-openings.js';
 import {mergeGeometries} from 'three/addons/utils/BufferGeometryUtils.js';
@@ -98,7 +98,7 @@ export function fuscaCar(template,entry){
  const recolor=m=>{
   if(!swap.has(m)){
    let c=m;
-   if(PAINTED.includes(m.name)||m.name===FENDERS){c=m.clone();c.color.setHex(m.name===FENDERS?entry.stripe:entry.color);if(entry.finish)Object.assign(c,entry.finish);}
+   if(PAINTED.includes(m.name)||m.name===FENDERS){c=m.clone();paintPigment(c.color.setHex(m.name===FENDERS?entry.stripe:entry.color));if(entry.finish)Object.assign(c,entry.finish);}
    else if(m.name==='Lanterna_fusca'){c=lamp=m.clone();c.emissive.setRGB(1,.05,.02);c.emissiveIntensity=0;}
    else if(m.name==='Placa'&&m.map===null){c=m.clone();c.map=plateTexture(entry.number);c.color.setHex(0xffffff);}
    // A clone loses its shader patch: the coat goes on again, the team's finish over it (car-finish.js).

@@ -1,35 +1,42 @@
 import * as THREE from 'three';
-import {mergeVertices} from 'three/addons/utils/BufferGeometryUtils.js';
 import {clamp,guardrailPresent,guardrailClearance} from './physics.js';
 import {sceneryBands} from './track-clearance.js';
 import {LakeWaves,waveVertexCommon,waveVertex,waveFragmentCommon,waveClip} from './lake-waves.js';
 import {createVergeVegetation} from './verge-vegetation.js';
+import {createTreeField,prepareTrees,treeQuality} from './tree-field.js';
+import {SPECIES} from './tree-models.js';
 import {carShadowPatch} from './car-shadow.js';
-import {EFFECT_LIGHT,STAND_LIGHTS} from './weather.js';
+import {groundNoiseTexture,GROUND_NOISE_GLSL,TILE_VARIANT_GLSL} from './ground-noise.js';
+import {loadGroundTextures,groundProfile,groundToneUniforms,photoMean,GROUND_TONE_GLSL,GROUND_TILE,GROUND_MEAN,LAND_BROAD,LAND_MID,LAND_NEAR,LAND_FINE} from './ground-textures.js';
+import {asphaltTone} from './track-surface.js';
 import {skyMirror} from './sky.js';
+import {Town,SKYLINE_FAR} from './town-buildings.js';
 
 // Land cover is read from the 2020 GeoSampa orthophoto already packed in the
 // track GLB: woods become 3D trees, orange roofs become houses, dark smooth
 // areas become water. This is a visual interpretation for the game, not a survey.
 const FIELD_RANGE=80;
 const smooth=(a,b,x)=>{const t=clamp((x-a)/(b-a),0,1);return t*t*(3-2*t);};
-function random(seed){let s=(seed>>>0)||1;return()=>{s=(Math.imul(s,1664525)+1013904223)>>>0;return s/4294967296;};}
+export function random(seed){let s=(seed>>>0)||1;return()=>{s=(Math.imul(s,1664525)+1013904223)>>>0;return s/4294967296;};}
 const shared={time:{value:0}};
-// The camera's far plane (main.js applyViewDistance): the skyline's towers are wholly fog before it cuts them.
-export const SKYLINE_FAR={value:1900};
+// The scenery's clock (wind, water), for the crowd's own moves (crowd.js).
+export const LAND_TIME=shared.time;
+export {SKYLINE_FAR};
 
 export function terrainHeight(data,x,y){
  const t=data.terrain,fx=clamp((x-t.x0)/t.step,0,t.nx-1.001),fy=clamp((y-t.y0)/t.step,0,t.ny-1.001),ix=Math.floor(fx),iy=Math.floor(fy),u=fx-ix,v=fy-iy,k=iy*t.nx+ix;
  return (t.z[k]*(1-u)+t.z[k+1]*u)*(1-v)+(t.z[k+t.nx]*(1-u)+t.z[k+t.nx+1]*u)*v;
 }
 
+// The verges' grass cards (verge-vegetation.js), kept for the session with the ground's textures.
+let grassAtlas=null;
+// The land's own layers (ground-textures.js) and the plain tiles other scenery wears: gravel (Curvelo's trap), concrete.
 export async function loadTerrainTextures(renderer){
- const loader=new THREE.TextureLoader(),names=['grama_diff_v1','mato_diff_v1','brita_diff_v1','concreto_diff_v1','grama_nor_gl_v1'];
- const maps=await Promise.all(names.map(name=>loader.loadAsync(`./assets/texturas/${name}.jpg`)));
- const anisotropy=Math.min(8,renderer.capabilities.getMaxAnisotropy());
- maps.forEach((map,i)=>{map.wrapS=map.wrapT=THREE.RepeatWrapping;map.anisotropy=anisotropy;if(i<4)map.colorSpace=THREE.SRGBColorSpace;});
- const [grass,wild,gravel,concrete,grassNormal]=maps;
- return {grass,wild,gravel,concrete,grassNormal,dispose(){maps.forEach(m=>m.dispose());}};
+ const loader=new THREE.TextureLoader(),[land,gravel,concrete,grass,wall]=await Promise.all([loadGroundTextures(renderer),...['brita_diff_v1.jpg','concreto_diff_v1.jpg','capim_v1.webp','concreto_parede_v1.jpg'].map(name=>loader.loadAsync(`./assets/texturas/${name}`)),prepareTrees(renderer)]);
+ const anisotropy=Math.min(8,renderer.capabilities.getMaxAnisotropy()),maps=[gravel,concrete,grass,wall];
+ for(const map of maps){map.wrapS=map.wrapT=THREE.RepeatWrapping;map.anisotropy=anisotropy;if(map!==wall)map.colorSpace=THREE.SRGBColorSpace;}
+ grass.wrapS=grass.wrapT=THREE.ClampToEdgeWrapping;grass.anisotropy=Math.min(4,anisotropy);grassAtlas=grass;
+ return {...land,gravel,concrete,wall,dispose(){for(const m of [land.ground,land.slope,...maps])m.dispose();}};
 }
 
 // Signed distance from every terrain texel to the nearest paved or built band
@@ -38,10 +45,10 @@ export async function loadTerrainTextures(renderer){
 export function buildTrackField(data,resolution=1024){
  const t=data.terrain,x0=t.x0,y0=t.y0,width=(t.nx-1)*t.step,height=(t.ny-1)*t.step;
  const nx=resolution,ny=Math.max(2,Math.round(resolution*height/width)),sx=width/nx,sy=height/ny;
- const edge=new Float32Array(nx*ny).fill(FIELD_RANGE),side=new Float32Array(nx*ny).fill(FIELD_RANGE),water=new Float32Array(nx*ny),inside=new Uint8Array(nx*ny),paint=new Float32Array(nx*ny);
+ const edge=new Float32Array(nx*ny).fill(FIELD_RANGE),side=new Float32Array(nx*ny).fill(FIELD_RANGE),water=new Float32Array(nx*ny),inside=new Uint8Array(nx*ny),paint=new Float32Array(nx*ny),owner=new Uint8Array(nx*ny).fill(255),bands=[];
  const a=data.samples,n=a.length;
  for(const band of sceneryBands(data)){
-  const b=band.points,count=b.length;
+  const b=band.points,count=b.length,own=bands.push(band.name)-1;
   for(let i=0;i<(band.closed?count:count-1);i++){
    // Band points are [x, y, left x, left y, lo, hi]: measure from its middle line.
    const p=b[i],q=b[(i+1)%count],pc=(p[4]+p[5])/2,qc=(q[4]+q[5])/2,ph=(p[5]-p[4])/2,qh=(q[5]-q[4])/2;
@@ -53,7 +60,7 @@ export function buildTrackField(data,resolution=1024){
     for(let k=i0;k<=i1;k++){
      const x=x0+(k+.5)*sx;let u=((x-ax)*dx+(y-ay)*dy)/len2;u=u<0?0:u>1?1:u;
      const ex=x-ax-u*dx,ey=y-ay-u*dy,e=Math.sqrt(ex*ex+ey*ey)-(ph+(qh-ph)*u),index=row+k;
-     if(e<edge[index]){edge[index]=e;side[index]=ex*(p[2]+(q[2]-p[2])*u)+ey*(p[3]+(q[3]-p[3])*u)+pc+(qc-pc)*u;}
+     if(e<edge[index]){edge[index]=e;owner[index]=own;side[index]=ex*(p[2]+(q[2]-p[2])*u)+ey*(p[3]+(q[3]-p[3])*u)+pc+(qc-pc)*u;}
     }
    }
   }
@@ -69,7 +76,8 @@ export function buildTrackField(data,resolution=1024){
  texture.magFilter=texture.minFilter=THREE.LinearFilter;texture.wrapS=texture.wrapT=THREE.ClampToEdgeWrapping;texture.generateMipmaps=false;
  // Alpha: the infield flag (CPU only) plus half the painted run-off reaching the kerb (markRunoffPaint),
  // so the shader reads the paint as fract(a)*2 (the flag only changes under the road).
- const field={nx,ny,x0,y0,width,height,sx,sy,edge,side,water,inside,paint,texture,
+ // owner: the band each cell's distance is to (its name in bands): grass keeps further off a garage than off the lap.
+ const field={data,owner,bands,nx,ny,x0,y0,width,height,sx,sy,edge,side,water,inside,paint,texture,
   cell(x,y){const k=Math.floor((x-x0)/sx),j=Math.floor((y-y0)/sy);return k<0||j<0||k>=nx||j>=ny?-1:j*nx+k;},
   upload(){const out=texture.image.data,h=THREE.DataUtils.toHalfFloat;for(let i=0;i<nx*ny;i++){out[i*4]=h(edge[i]);out[i*4+1]=h(side[i]);out[i*4+2]=h(water[i]);out[i*4+3]=h(inside[i]+Math.min(paint[i],1)*.49);}texture.needsUpdate=true;}
  };
@@ -99,7 +107,7 @@ export function readOrtho(texture,geometry){
   const box=s=>s[yb*(w+1)+xb]-s[ya*(w+1)+xb]-s[yb*(w+1)+xa]+s[ya*(w+1)+xa],mean=box(sum)/count;
   rough[y*w+x]=Math.sqrt(Math.max(0,box(sq)/count-mean*mean));
  }
- return {w,h,pixels,lum,rough,
+ return {w,h,pixels,lum,rough,uv:[ku,bu,kv,bv],
   index(x,y){const u=ku*x+bu,v=kv*(-y)+bv;return u<0||u>=1||v<0||v>=1?-1:Math.floor(v*h)*w+Math.floor(u*w);}};
 }
 
@@ -479,7 +487,7 @@ function realisticLakes(field,bodies,shore,waves,{mobile=false}={}){
   const p=virtual.projectionMatrix.elements;
   q.set((Math.sign(clip.x)+p[8])/p[0],(Math.sign(clip.y)+p[9])/p[5],-1,(1+p[10])/p[14]);
   clip.multiplyScalar(2/clip.dot(q));p[2]=clip.x;p[6]=clip.y;p[10]=clip.z+1;p[14]=clip.w;
-  renderer.getDrawingBufferSize(size);
+  if(current)size.set(current.width,current.height);else renderer.getDrawingBufferSize(size);
   const w=Math.max(64,Math.round(size.x*scale)),h=Math.max(64,Math.round(size.y*scale));
   if(target.width!==w||target.height!==h)target.setSize(w,h);
   const shadows=renderer.shadowMap.autoUpdate;renderer.shadowMap.autoUpdate=false;root.visible=false;
@@ -503,55 +511,71 @@ const terrainShore={shoreMap:{value:null},shoreBounds:{value:new THREE.Vector4(0
 // cover: land-cover texture (R woods, G paved/built, B bare soil) of circuits built from
 // open data; it replaces reading those classes from the colours of an aerial photograph.
 // steep: the ground has steep slopes (a plateau's talus and gorges, Chapada dos Sonhos): there the photograph, draped
-// from above, smears into streaks and the grass tiles stretch; it is read from a coarser mip and the grass laid from
-// the side (LAND_STEEP). The other circuits build without it.
+// from above, smears into streaks; it is read from a coarser mip (LAND_STEEP). The other circuits build without it.
 // city (Floripa, city-map.js): the map of a real city's ground (streets, sidewalks, squares, cycleways, lawns, car parks)
 // drawn over the land with crisp edges at any distance (LAND_CITY).
 export function terrainMaterial(textures,field,{ortho=null,cover=null,mobile=false,steep=false,city=null}={}){
  // Pushed back in depth: far away, roads and kerbs a few centimetres above it still win.
  const material=new THREE.MeshStandardMaterial({name:'Terreno_paisagem_v2',map:ortho,roughness:.95,metalness:0,polygonOffset:true,polygonOffsetFactor:1,polygonOffsetUnits:2});
- if(steep)material.defines={...material.defines,LAND_STEEP:''};
+ const profile=groundProfile(field.data),tone=groundToneUniforms(profile,photoMean(ortho)),asphalt=asphaltTone(field.data);
  material.onBeforeCompile=shader=>{
-  Object.assign(shader.uniforms,terrainShore,{coverMap:{value:cover},grassMap:{value:textures.grass},wildMap:{value:textures.wild},concreteMap:{value:textures.concrete},gravelMap:{value:city?.asphalt??textures.gravel},grassNormalMap:{value:textures.grassNormal},
-   trackField:{value:field.texture},fieldBounds:{value:new THREE.Vector4(field.x0,field.y0,field.width,field.height)},
-   cityMap:{value:city?.texture??null},cityStack:{value:city?.stack??new THREE.Vector2(.5,.5)},cityBounds:{value:city?.bounds??new THREE.Vector4(0,0,1,1)},cityRange:{value:city?.range??4}});
+  Object.assign(shader.uniforms,terrainShore,tone,{coverMap:{value:cover},groundMap:{value:textures.ground},groundSlope:{value:textures.slope},groundNoiseMap:{value:groundNoiseTexture()},concreteMap:{value:textures.concrete},
+   trackField:{value:field.texture},fieldBounds:{value:new THREE.Vector4(field.x0,field.y0,field.width,field.height)},edgeAsphalt:{value:new THREE.Vector3(...asphalt.color)},edgeDust:{value:new THREE.Vector3(...asphalt.dust)},
+   cityAsphalt:{value:city?.asphalt??null},cityMap:{value:city?.texture??null},cityStack:{value:city?.stack??new THREE.Vector2(.5,.5)},cityBounds:{value:city?.bounds??new THREE.Vector4(0,0,1,1)},cityRange:{value:city?.range??4}});
   shader.vertexShader=shader.vertexShader.replace('#include <common>','#include <common>\nvarying vec3 vLandWorld;').replace('#include <begin_vertex>','#include <begin_vertex>\nvLandWorld=(modelMatrix*vec4(transformed,1.0)).xyz;');
   shader.fragmentShader=shader.fragmentShader.replace('#include <common>',`#include <common>
-uniform sampler2D grassMap,wildMap,concreteMap,gravelMap,grassNormalMap,trackField,shoreMap,coverMap;uniform vec4 fieldBounds,shoreBounds;uniform float shoreOn;varying vec3 vLandWorld;
+uniform sampler2DArray groundMap;uniform sampler2D concreteMap,trackField,shoreMap,coverMap;uniform vec4 fieldBounds,shoreBounds;uniform vec3 edgeAsphalt,edgeDust;uniform float shoreOn;varying vec3 vLandWorld;
+#ifndef LAND_SIMPLE
+uniform sampler2DArray groundSlope;
+#endif
 #ifdef LAND_CITY
 // One texture for the city (the ground's shader is near the device's limit of texture units, more so at night): both maps
-// in it, one above the other (city-map.js stack), and the asphalt on gravelMap's unit (terrainMaterial).
-uniform sampler2D cityMap;uniform vec2 cityStack;uniform vec4 cityBounds;uniform float cityRange;
+// in it, one above the other (city-map.js stack), and the race's own asphalt (track-surface.js, packed).
+uniform sampler2D cityMap,cityAsphalt;uniform vec2 cityStack;uniform vec4 cityBounds;uniform float cityRange;
 // Coverage of the inside of a signed distance (metres), its edge smoothed over a pixel.
 float cityInside(float d){float aa=max(fwidth(d)*.7,.012);return 1.0-smoothstep(-aa,aa,d);}
 // Distance to the edge of the nearest cell of a hexagonal grid of blocks size metres across (0 at the joint).
 float cityHex(vec2 p,float size){p/=size;const vec2 r=vec2(1.0,1.7320508);vec2 h=r*.5;vec2 a=mod(p,r)-h,b=mod(p-h,r)-h;vec2 g=dot(a,a)<dot(b,b)?a:b;g=abs(g);return (.5-max(dot(g,normalize(r)),g.x))*size;}
 #endif
+${GROUND_NOISE_GLSL}${TILE_VARIANT_GLSL}${GROUND_TONE_GLSL}
 float landHash(vec2 p){return fract(sin(dot(p,vec2(127.1,311.7)))*43758.5453);}
-float landNoise(vec2 p){vec2 i=floor(p),f=fract(p);f=f*f*(3.0-2.0*f);return mix(mix(landHash(i),landHash(i+vec2(1,0)),f.x),mix(landHash(i+vec2(0,1)),landHash(i+vec2(1,1)),f.x),f.y);}
-// A turn by any angle from two hashes (0..1), no trig. A few fixed turns would not do: two cells with the
-// same turn match whole at some offset, and the ground shows the pair.
-mat2 landTurn(vec2 h){vec2 r=normalize(h-.5+1e-4);return mat2(r.x,r.y,-r.y,r.x);}
+float landNoise(vec2 p){return groundNoise(p);}
+// One reading of a layer of the ground (0 earth, 1 dry grass, 2 green grass), turned: its colour over the layer's mean,
+// and its height (about .5).
+vec4 landTap(vec2 uv,vec2 dx,vec2 dy,vec4 turn,float layer){mat2 r=mat2(turn.x,turn.y,-turn.y,turn.x);vec4 t=textureGrad(groundMap,vec3(r*uv+turn.zw,layer),r*dx,r*dy);return vec4(t.rgb*${(1/GROUND_MEAN).toFixed(4)},t.a);}
 `).replace('#include <map_fragment>',`
-vec4 field=texture2D(trackField,vec2((vLandWorld.x-fieldBounds.x)/fieldBounds.z,(-vLandWorld.z-fieldBounds.y)/fieldBounds.w));
+vec2 w=vLandWorld.xz;
+vec4 field=texture2D(trackField,vec2((w.x-fieldBounds.x)/fieldBounds.z,(-w.y-fieldBounds.y)/fieldBounds.w));
 float edgeDist=field.r,lateral=field.g,waterBed=field.b,viewDist=length(vLandWorld-cameraPosition);
-vec2 w=vLandWorld.xz,wdx=dFdx(w),wdy=dFdy(w);
-// Inside the city's map (LAND_CITY) the ground is the city's: the land's own layers below are not worked out there.
+// Patches of 50, 9, 1.2 m and a hand's breadth, four unrelated fields each.
+vec4 broad=${LAND_BROAD},mid=${LAND_MID},near=${LAND_NEAR};
+#ifdef LAND_SIMPLE
+vec4 fine4=near.gbar;
+#else
+vec4 fine4=${LAND_FINE};
+#endif
 // What is worked out only where it shows (an if) reads its textures with explicit gradients (textureGrad, textureLod):
 // a lookup that takes its own inside a branch makes Direct3D's compiler run both sides.
+// Inside the city's map (LAND_CITY) the ground is the city's.
 #ifdef LAND_CITY
-vec2 cw=vec2(vLandWorld.x,-vLandWorld.z),cuv=(cw-cityBounds.xy)/cityBounds.zw;
+vec2 cw=vec2(w.x,-w.y),cuv=(cw-cityBounds.xy)/cityBounds.zw;
 float inCity=step(0.0,cuv.x)*step(cuv.x,1.0)*step(0.0,cuv.y)*step(cuv.y,1.0);
+vec2 cuvA=vec2(cuv.x,cityStack.y+clamp(cuv.y,0.0,1.0)*cityStack.x),cuvB=vec2(cuv.x,clamp(cuv.y,0.0,1.0)*cityStack.x);
+vec3 da=(texture2D(cityMap,cuvA).rgb*2.0-1.0)*cityRange,db=(texture2D(cityMap,cuvB).rgb*2.0-1.0)*cityRange;
+float roadM=cityInside(da.r),walkM=cityInside(da.g),plazaM=cityInside(da.b),cycleM=cityInside(db.r),greenM=cityInside(db.g),parkM=cityInside(db.b);
 #else
 const float inCity=0.0;
 #endif
-#ifdef LAND_STEEP
-vec3 landN=normalize(cross(dFdx(vLandWorld),dFdy(vLandWorld)));float landSteep=smoothstep(.1,.35,1.0-abs(landN.y));
-#endif
-float macroFar=landNoise(w*.011),macroNear=landNoise(w*.043),macro=macroFar*.6+macroNear*.4;
+// The ground's own slope, smooth across the grid's facets.
+vec3 landN=inverseTransformDirection(normalize(vNormal),viewMatrix);float landSteep=smoothstep(.15,.32,1.0-abs(landN.y));
 #ifdef USE_MAP
+ #ifdef LAND_SIMPLE
+ vec3 ortho=texture2D(map,vMapUv,1.6).rgb,cs=sqrt(max(ortho,vec3(0.0)));
+ #else
  vec3 ortho=texture2D(map,vMapUv,1.0).rgb,cs=pow(max(texture2D(map,vMapUv,2.2).rgb,vec3(0.0)),vec3(1.0/2.2));
+ #endif
  #ifdef LAND_STEEP
+ // Draped from above over a cliff's foot the photograph smears into streaks: a coarser mip of it.
  ortho=mix(ortho,texture2D(map,vMapUv,4.5).rgb,landSteep);
  #endif
  float lum=dot(cs,vec3(.299,.587,.114)),mx=max(cs.r,max(cs.g,cs.b)),sat=(mx-min(cs.r,min(cs.g,cs.b)))/max(mx,.001);
@@ -566,85 +590,107 @@ float macroFar=landNoise(w*.011),macroNear=landNoise(w*.043),macro=macroFar*.6+m
   float paintEdge=paintM+(landNoise(w*.9+4.2)-.5)*.1+(landNoise(w*3.7+1.1)-.5)*.04;
   paintM=mix(paintM,smoothstep(.5-paintAa,.5+paintAa,paintEdge),1.0-smoothstep(120.0,260.0,viewDist));
  }
- vec3 wildTint=clamp(ortho/vec3(.19,.15,.085),vec3(.5),vec3(1.7));
 #else
  // Cerrado without photography: broad dry and green patches.
  float lum=.45,treeM=0.0,roofM=0.0,pavedM=0.0,paintM=0.0;
- vec3 ortho=mix(vec3(.16,.15,.07),vec3(.11,.14,.05),macro);
- vec3 wildTint=mix(vec3(1.25,1.05,.8),vec3(.85,1.0,.75),landNoise(w*.006));
+ vec3 ortho=landChain(.9+.8*broad.b)*(.85+.3*broad.a),cs=sqrt(ortho);
 #endif
 float bareM=0.0;
 #ifdef USE_COVER
  vec4 landCover=texture2D(coverMap,vMapUv);
  treeM=landCover.r;roofM=0.0;pavedM=landCover.g;paintM=0.0;bareM=landCover.b;
+ #ifndef LAND_STREET
+ // Its cells are 10 m wide and count the track itself as built-up: beside the asphalt that is verge, not paving.
+ pavedM*=smoothstep(5.0,16.0,edgeDist);
+ #endif
 #endif
 treeM*=1.0-waterBed;
+float photoL=dot(ortho,vec3(.2126,.7152,.0722)),groomed=landGroomed(edgeDist);
+// No one paves a bank: grey there is the photograph's own shade. (Its edge wide and ragged, or the grid's facets show in it.)
+float beside=1.0-smoothstep(6.0,14.0,edgeDist),ragged=landRagged(near,fine4,mid),level=1.0-smoothstep(.02,.12,1.0-abs(landN.y)+(mid.a-.5)*.07+(near.b-.5)*.03);
+// Paving read from the photograph (a metre a pixel): beside the track the run-offs, their edge broken, the grass creeping
+// over it, and so are the yards, car parks and old roads out on the land, flat and surely grey; whatever else is greyish
+// out there is trodden earth and dry grass (t below): as crisp as the paving, those were pale slabs cut out of the hills.
+float paveSeen=pavedM;pavedM*=level;roofM*=level;beside=max(beside,smoothstep(.75,.95,pavedM)*(1.0-smoothstep(.003,.014,1.0-abs(landN.y))));
+pavedM=mix(smoothstep(.6,1.1,pavedM+(ragged-.5)*.7)*.4,mix(pavedM,smoothstep(.42,.78,pavedM+(ragged-.5)*.7),1.0-smoothstep(60.0,200.0,viewDist)),beside);
+// How lush the ground is here and the wear beside the road (GROUND_TONE_GLSL), then steep banks, bare in runs down the
+// slope; the woods' shade; the bare earth seen from orbit.
+float t=landLush(w,edgeDist,cs,broad,mid)-paveSeen*mix(1.55,.9,beside);
+float runs=0.0;if(landSteep>0.0)runs=landNoise(vec2((w.x+w.y)*.55+broad.a*6.0,vLandWorld.y*.16));
+t+=(near.b-.5)*.5-landWear(edgeDist,ragged,mid,near)-landSteep*(.3+1.25*smoothstep(.42,.72,runs*.7+near.a*.3));
+t=mix(t,.45+.5*near.g,treeM*.8);t=mix(t,broad.b*.7,bareM*(1.0-groomed*.8));
+#ifdef LAND_CITY
+// A city's lawns are kept; its empty lots grow weeds over packed earth.
+float weeds=smoothstep(.55,.8,landNoise(cw*.09+1.3)*.7+landNoise(cw*.5)*.3);
+t=mix(t,mix(.25+weeds*1.3,1.72+(near.b-.5)*.4+(mid.r-.5)*.4,greenM),inCity);
+#endif
+t=clamp(t,.01,1.99);
+// The two layers round it, each read at two turns that cross-fade over a noise (one on the light builds, its cells a
+// few metres wide, their edges wavy), so the ${GROUND_TILE} m tile never lines up. On a steep face they are laid from
+// the side, as a wall would be, instead of stretched down it.
+float layerA=floor(t),layerB=layerA+1.0,layerF=t-layerA;
+vec2 side=abs(landN.x)>abs(landN.z)?vLandWorld.zy:vLandWorld.xy;bool steepM=landSteep>.15+.7*near.g;
+vec2 topUv=w/${GROUND_TILE.toFixed(2)},sideUv=side/${GROUND_TILE.toFixed(2)},topX=dFdx(topUv),topY=dFdy(topUv),sideX=dFdx(sideUv),sideY=dFdy(sideUv);
+vec2 uv=steepM?sideUv:topUv,uvX=steepM?sideX:topX,uvY=steepM?sideY:topY;
 #ifdef LAND_SIMPLE
- // Still one lookup, but each tile-sized cell, its edges wavy, takes the grass with its own offset and
- // turn (landTurn), so the 3.3 m tile never lines up; the explicit gradients keep the mip level at the
- // edges. The offsets need hashes of their own: derived from the turn's, they repeat whole cells.
- vec2 cellWobble=(vec2(landNoise(w*.23),landNoise(w*.23+5.2))-.5)*.9;
- vec2 grassUv=w/3.3,grassCell=floor(grassUv+cellWobble);
- vec2 grassPick=vec2(landHash(grassCell+3.1),landHash(grassCell+7.7));mat2 grassRot=landTurn(grassPick);
- vec3 grass=textureGrad(grassMap,grassRot*grassUv+grassPick*7.0,grassRot*dFdx(grassUv),grassRot*dFdy(grassUv)).rgb;
- // The rough ground the same way, on its own 4.2 m cells (the same wobble, turned).
- vec2 wildUv=w/4.2,wildCell=floor(wildUv+vec2(cellWobble.y,-cellWobble.x));
- vec2 wildPick=vec2(landHash(wildCell+5.9),landHash(wildCell+2.3));mat2 wildRot=landTurn(wildPick);
- vec3 wild=textureGrad(wildMap,wildRot*wildUv+wildPick*7.0,wildRot*dFdx(wildUv),wildRot*dFdy(wildUv)).rgb;
- vec3 concrete=texture2D(concreteMap,w/3.9).rgb;
-#else
- // Rotated layers keep the blades and stones at a believable scale and break
- // repeating tiles without a huge terrain texture or extra texture fetches.
- vec2 rotated=mat2(.8,-.6,.6,.8)*w;
- float textureBlend=smoothstep(.25,.75,macro);
- vec3 grass=mix(texture2D(grassMap,w/3.3).rgb,texture2D(grassMap,rotated/4.8+.31).rgb,textureBlend);
- vec3 wild=mix(texture2D(wildMap,w/4.2).rgb,texture2D(wildMap,rotated/6.7+.17).rgb,textureBlend);
- vec3 concrete=mix(texture2D(concreteMap,w/3.9).rgb,texture2D(concreteMap,rotated/7.1+.5).rgb,.4);
+// The light builds filter a stretched footprint with two samples at most (its short side widened), not eight.
+float spanX=length(uvX),spanY=length(uvY);uvX*=max(1.0,spanY*.5/max(spanX,1e-7));uvY*=max(1.0,spanX*.5/max(spanY,1e-7));
 #endif
-#ifdef LAND_STEEP
-// On a steep face the grass and the rough ground are laid from the side, as a wall would be.
-vec2 landSide=abs(landN.x)>abs(landN.z)?vLandWorld.zy:vLandWorld.xy;
-grass=mix(grass,texture2D(grassMap,landSide/3.3).rgb,landSteep);wild=mix(wild,texture2D(wildMap,landSide/4.2).rgb,landSteep);
-#endif
-vec3 ground=vec3(0.0);float runoffRubber=0.0;
-if(inCity<.5){
-// Mown verge beside the asphalt, with stripes parallel to the track. The cut lays the
-// blades one way per stripe: seen along the cut a stripe is light, against it dark, so
-// the pattern swaps as the view turns, like the verges of a real circuit.
-float groomed=1.0-smoothstep(14.0,30.0,edgeDist);
-// The mower wandered: stripes about 6 m wide that drift and change width, stronger in some stretches.
-// (The broad noises already worked out above, so the drift costs nothing.)
-float mowLine=lateral+(macroFar-.5)*5.0,mowStrength=.45+.75*macroNear;
-#ifdef LAND_SIMPLE
-float sheen=sin(mowLine*1.0472)*.25*mowStrength;
-#else
-vec2 fieldUV=vec2((vLandWorld.x-fieldBounds.x)/fieldBounds.z,(-vLandWorld.z-fieldBounds.y)/fieldBounds.w);
-vec2 across=vec2(textureLod(trackField,fieldUV+vec2(3.0/fieldBounds.z,0.0),0.0).g-lateral,textureLod(trackField,fieldUV+vec2(0.0,3.0/fieldBounds.w),0.0).g-lateral);
-vec2 cut=normalize(vec2(-across.y,across.x)+1e-5);cut.y=-cut.y;
-float parity=step(.5,fract(mowLine/6.0))*2.0-1.0,stripeEdge=smoothstep(.0,.06,abs(fract(mowLine/6.0)-.5))*smoothstep(.0,.06,.5-abs(fract(mowLine/6.0)-.5));
-vec2 mowView=normalize(vLandWorld.xz-cameraPosition.xz+1e-4);
-float sheen=dot(mowView,cut)*parity*stripeEdge*min(mowStrength,1.0);
-#endif
-float dryPatch=smoothstep(.55,.85,landNoise(w*.021+7.3)*.7+landNoise(w*.09)*.3);
-// Patches of a few metres too: the macro noise starts at 23 m.
-float lawnPatch=landNoise(w*.14+3.9);
-vec3 lawn=grass*vec3(.54,.73,.39)*(1.0+.12*sheen)*mix(.84,1.08,macro)*mix(.93,1.06,lawnPatch);
-lawn=mix(lawn,lawn*vec3(1.22,1.02,.7),dryPatch*.55);
-// Worn, dusty strip where cars run wide off the kerbs: grey-brown soil, not a yellow glow.
-float worn=(1.0-smoothstep(.6,3.2,edgeDist))*smoothstep(.35,.75,landNoise(w*.28)+landNoise(w*1.3)*.25);
-vec3 soil=wild*vec3(.8,.72,.6);
-lawn=mix(lawn,mix(vec3(dot(soil,vec3(.3,.55,.15))),soil,.55),worn*.65);
+float turnK=fract(mid.b*2.7+near.r*.35)*8.0,turnI=floor(turnK),turnF=fract(turnK);
+// The photographs' own detail is gone some way off (their last few mip levels): there they are not read at all.
+vec2 texelX=uvX*1024.0,texelY=uvY*1024.0;float landLod=log2(max(sqrt(length(texelX)*length(texelY)),1e-3));
+vec4 tapA=vec4(1.0,1.0,1.0,.5),tapB=tapA,turnOne=tileVariant(turnI);
 #ifndef LAND_SIMPLE
- // Small exposed stones in the worn edge, fading before they can shimmer.
- vec3 grit=textureGrad(gravelMap,w/1.4,wdx/1.4,wdy/1.4).rgb*vec3(.58,.52,.4);
- float closeDetail=1.0-smoothstep(25.0,95.0,viewDist);
- lawn=mix(lawn,grit,worn*closeDetail*.28);
+vec4 turnTwo=tileVariant(mod(turnI+1.0,8.0));
 #endif
-ground=wild*vec3(.84,.94,.72)*mix(vec3(1.0),wildTint,.5)*mix(.8,1.1,macro);
-ground=mix(ground,wild*vec3(.36,.42,.26),treeM);
-ground=mix(ground,lawn,groomed*(1.0-pavedM)*(1.0-paintM));
-vec3 asphalt=concrete*vec3(.33,.34,.35);
-vec3 paved=mix(concrete*clamp(lum*1.25,.45,1.2),asphalt,groomed);
+if(landLod<6.5){
+#ifdef LAND_SIMPLE
+tapA=landTap(uv,uvX,uvY,turnOne,layerA);tapB=landTap(uv,uvX,uvY,turnOne,layerB);
+#else
+float turnB=smoothstep(.25,.75,turnF),turnW=1.0-turnB,turnN=1.0/sqrt(turnB*turnB+turnW*turnW);
+tapA=((landTap(uv,uvX,uvY,turnOne,layerA)-1.0)*turnW+(landTap(uv,uvX,uvY,turnTwo,layerA)-1.0)*turnB)*turnN+1.0;
+tapB=((landTap(uv,uvX,uvY,turnOne,layerB)-1.0)*turnW+(landTap(uv,uvX,uvY,turnTwo,layerB)-1.0)*turnB)*turnN+1.0;
+#endif
+}
+// Where they meet the taller stands over the lower: blades over the earth, stones through the grass.
+float layerM=smoothstep(.08,.92,layerF*1.3-.15+(tapB.a-tapA.a)*.7);
+vec3 toneA=layerA<.5?landSoil:landDry,toneB=layerA<.5?landDry:landGreen;
+vec3 land=mix(toneA*max(tapA.rgb,vec3(0.0)),toneB*max(tapB.rgb,vec3(0.0)),layerM);
+// Past some fifteen metres the photographs go flat: the same ground read seven times larger takes over, as clumps, and
+// fades in turn before it could shimmer. From a smaller mip than its size asks for, the smaller the nearer: whole, its
+// blades would be straws a metre long. (One level read, no gradients: cheaper than the sharp read it was.)
+float clumpM=smoothstep(1.0,3.0,landLod)*(1.0-.7*smoothstep(5.5,8.0,landLod));
+if(clumpM>.004){
+ vec4 turn=tileVariant(2.0);vec2 at=mat2(turn.x,turn.y,-turn.y,turn.x)*(uv*.137+.4)+turn.zw;
+ float clump=dot(textureLod(groundMap,vec3(at,floor(t+.5)),max(landLod-2.87,4.3-2.2*smoothstep(3.0,5.0,landLod))).rgb,vec3(${(1/GROUND_MEAN/3).toFixed(4)}));
+ land*=max(1.0+(clump-1.0)*1.2*clumpM,.3);
+}
+land*=1.0+(near.a-.5)*.22+(fine4.b-.5)*.12*(1.0-clumpM);
+// The place's light and dark (GROUND_TONE_GLSL landTone without its colour), the mower's stripes, faint, along the track,
+// the woods' shade.
+vec3 patches=vec3((.86+.28*broad.g)*(.92+.16*mid.g)*mix(1.0,clamp(photoL/landTune.w,.5,1.6),landTune.z*(1.0-.6*groomed)));
+float mowLine=lateral+(broad.b-.5)*5.0;
+land*=patches*(1.0+sin(mowLine*1.0472)*.045*groomed*(.4+.9*mid.a)*(1.0-inCity)*smoothstep(1.1,1.6,t));
+land*=1.0-treeM*.5;
+#ifdef LAND_CITY
+float needConcrete=1.0;
+#else
+float needConcrete=max(pavedM,max(paintM,roofM));
+#endif
+// The concrete photograph lends its grain only (its own colour is a warm gravel).
+float grain=1.0;
+if(needConcrete>.001){vec2 cuv1=w/3.9,cx=dFdx(w)/3.9,cy=dFdy(w)/3.9;grain=dot(textureGrad(concreteMap,cuv1,cx,cy).rgb,vec3(1.33,4.473,.4516));
+ #ifndef LAND_SIMPLE
+ mat2 cr=mat2(.8,-.6,.6,.8);grain=mix(grain,dot(textureGrad(concreteMap,cr*w/7.1+.5,cr*cx*.55,cr*cy*.55).rgb,vec3(1.33,4.473,.4516)),.4);
+ #endif
+}
+vec3 ground=vec3(0.0);float runoffRubber=0.0,crumbM=0.0;
+if(inCity<.5){
+ground=land;
+// Paved ground: beside the track the run-offs' old asphalt, beyond it whatever the photograph shows, greyed.
+vec3 runoffAsphalt=edgeAsphalt*mix(1.0,grain,.55)*(.86+.3*mid.g)*(.92+.16*near.b);
+// (No pale floor is whiter than old concrete in the sun: read as it is, an over-exposed roof or yard glared like snow.)
+vec3 paved=mix(mix(vec3(photoL),ortho,.45)*(1.3/(1.0+3.4*photoL))*mix(1.0,grain,.6),runoffAsphalt,groomed);
 ground=mix(ground,paved,pavedM*(1.0-paintM));
 // Painted run-off (the aerial photo's blue-green): paint long faded to a dull grey-olive, worn back to
 // the asphalt in patches, with dark tyre streaks along the track where the cars went wide.
@@ -652,26 +698,25 @@ ground=mix(ground,paved,pavedM*(1.0-paintM));
 if(paintM>.001){
  vec3 runoff=mix(vec3(.078,.083,.066),vec3(.066,.066,.064),smoothstep(.45,.75,landNoise(w*.31+1.7)*.65+landNoise(w*1.7)*.35));
  // The aggregate shows through the paint (the concrete lookup's grain, about a third of its contrast).
- runoff*=mix(.9,1.08,landNoise(w*.06+4.4))*mix(.94,1.05,landNoise(w*.9+2.2))*mix(1.0,clamp(dot(concrete,vec3(.3,.55,.15))/.15,.5,1.6),.35);
+ runoff*=mix(.9,1.08,landNoise(w*.06+4.4))*mix(.94,1.05,landNoise(w*.9+2.2))*mix(1.0,clamp(grain,.5,1.6),.35);
  runoffRubber=smoothstep(.58,.86,landNoise(vec2(lateral*2.3,0.0)+w*.035))*(1.0-smoothstep(1.5,11.0,edgeDist));
  runoff*=1.0-runoffRubber*.42;
  ground=mix(ground,runoff,paintM);
 }
-ground=mix(ground,concrete*.55,roofM*(1.0-groomed));
-// Exposed soil keeps the colour seen from orbit (the red earth of western Paraná, dry fields).
-ground=mix(ground,mix(wild*vec3(.62,.45,.32),ortho*1.3,.6),bareM*(1.0-groomed*.8));
-// The aerial photograph reads correctly from afar and hides texture repetition.
-ground=mix(ground,ortho*vec3(.9,.94,.86),smoothstep(220.0,1100.0,viewDist)*.75);
+ground=mix(ground,vec3(.1,.088,.075)*grain,roofM*(1.0-groomed));
+// The asphalt's ragged edge: its crumbs, dust and flung grit reach a few centimetres to half a metre into the verge, so
+// the road does not end on a ruled line.
+crumbM=(1.0-smoothstep(-.03,.06,edgeDist-(.03+.75*ragged*ragged*ragged)-(tapA.a-.5)*.12))*(1.0-paintM);
+ground=mix(ground,mix(edgeAsphalt*.8,edgeDust,.25+.6*near.a)*max(tapA.g*.7+.3,.2),crumbM*.85);
+// The photograph reads correctly from afar and hides what repetition is left, its colour drawn toward the land's (an
+// orbit's colours run orange or teal by the scene).
+ground=mix(ground,mix(ortho*vec3(.92,.95,.88)*min(1.0,1.3/(1.0+3.4*photoL)),landTone(t,60.0,photoL,broad,mid),.55),smoothstep(220.0,1100.0,viewDist)*.75);
 }
 float cityCover=0.0,cityRough=.9;
 #ifdef LAND_CITY
 {
- vec2 cuvA=vec2(cuv.x,cityStack.y+clamp(cuv.y,0.0,1.0)*cityStack.x),cuvB=vec2(cuv.x,clamp(cuv.y,0.0,1.0)*cityStack.x);
- vec3 da=(texture2D(cityMap,cuvA).rgb*2.0-1.0)*cityRange,db=(texture2D(cityMap,cuvB).rgb*2.0-1.0)*cityRange;
- float roadM=cityInside(da.r),walkM=cityInside(da.g),plazaM=cityInside(da.b),cycleM=cityInside(db.r),greenM=cityInside(db.g),parkM=cityInside(db.b);
  float cn=landNoise(cw*.07),cn2=landNoise(cw*.55+3.1),fine=1.0-smoothstep(18.0,60.0,viewDist);
- // The concrete texture lends its grain only (its own colour is a warm gravel): each surface keeps a neutral tone of its own.
- float grain=mix(1.0,dot(concrete,vec3(.3,.55,.15))/max(dot(texture2D(concreteMap,vec2(.5),12.0).rgb,vec3(.3,.55,.15)),.04),.65);
+ grain=mix(1.0,grain,.65);
  // The curb: 15 cm of concrete along the road's edge, the gutter's dark line at its foot. Thinner than a pixel far away
  // it fades into the sidewalk instead of shimmering.
  float curbAa=max(fwidth(da.r),.01),curbSeen=clamp(.15/(curbAa*2.5),0.0,1.0);
@@ -682,14 +727,16 @@ float cityCover=0.0,cityRough=.9;
  // another one whole, or out of the map, is not worked out (most of the ground is one surface, the edges two).
  float under=inCity,vRoad=roadM*under;under*=1.0-roadM;float vCycle=cycleM*under;under*=1.0-cycleM;float vCurb=curbW*under;under*=1.0-curbW;
  float vWalk=walkM*under;under*=1.0-walkM;float vPlaza=plazaM*under;under*=1.0-plazaM;float vPark=parkM*under;under*=1.0-parkM;under*=1.0-greenM;float vLot=under;
- // The city's asphalt: the race's own asphalt photograph (track-surface.js, a 2 m tile), twice at other scales and turns
- // so the tile never lines up, toned a little greyer: the side streets look like the street the lap is. (Their patches,
+ // The city's asphalt: the race's own packed aggregate (track-surface.js, a 2 m tile), twice at other scales and turns
+ // so the tile never lines up, toned a little darker: the side streets look like the street the lap is. (Their patches,
  // cracks and manholes lie along each street: city-streets.js.)
  vec3 asphaltC=vec3(0.0);
  if(vRoad>0.0||vPark>0.0){
   mat2 aTurn=mat2(.8,-.6,.6,.8);vec2 aRot=aTurn*cw;
-  vec3 aTex=mix(textureGrad(gravelMap,cw/2.3,cdx/2.3,cdy/2.3).rgb,textureGrad(gravelMap,aRot/3.1+.37,aTurn*cdx/3.1,aTurn*cdy/3.1).rgb,smoothstep(.3,.7,landNoise(cw*.11)));
-  asphaltC=mix(vec3(dot(aTex,vec3(.3,.55,.15))),aTex,.6)*1.85*mix(.86,1.12,cn)*mix(.94,1.05,cn2);
+  float stone=mix(textureGrad(cityAsphalt,cw/2.3,cdx/2.3,cdy/2.3).r,textureGrad(cityAsphalt,aRot/7.1+.37,aTurn*cdx/7.1,aTurn*cdy/7.1).r,.35+.3*mid.a);
+  asphaltC=edgeAsphalt*.92*(.25+.75*4.0*stone*stone)*mix(.82,1.12,cn)*mix(.94,1.05,cn2)*mix(.93,1.05,near.g);
+  // Dust and grit gather where the wheels do not run: along the gutters.
+  asphaltC=mix(asphaltC,vec3(.085,.078,.068)*grain,smoothstep(-.9,-.1,da.r)*.45*smoothstep(.35,.7,near.r));
  }
  vec3 curbC=vec3(.4,.395,.38)*grain*mix(.85,1.06,cn2);
  // Sidewalks: each stretch (40 m cells, roughly a block's frontage) its own paving: concrete slabs, the hexagonal
@@ -722,17 +769,16 @@ float cityCover=0.0,cityRough=.9;
  // Cycleways: red asphalt with a white line along each edge.
  float cycleEdge=smoothstep(-.3,-.24,db.r)*(1.0-smoothstep(-.16,-.1,db.r))*fine;
  vec3 cycleC=mix(vec3(.2,.042,.032)*grain*mix(.85,1.1,cn),vec3(.42,.42,.4),cycleEdge);
- // Lawns of squares, medians and the seafront parks, a little uneven.
- vec3 lawnC=grass*vec3(.34,.5,.24)*mix(.82,1.08,cn)*mix(.92,1.06,cn2);
+ // Lawns of squares, medians and the seafront parks: the land's own grass (t above).
+ vec3 lawnC=land;
  // Car parks: asphalt a shade lighter, oil darker where the cars stand.
  vec3 parkC=vPark>0.0?asphaltC*1.18*mix(1.0,.78,smoothstep(.55,.85,landNoise(cw*.35))):vec3(0.0);
  // What is left (yards and lots between the buildings, the ground under the odd shed): packed earth and old concrete,
  // weeds in patches. Woods keep their own ground.
  vec3 lotC=vec3(0.0);
  if(vLot>0.0){
-  float weeds=smoothstep(.6,.8,landNoise(cw*.09+1.3)*.7+landNoise(cw*.5)*.3);
-  lotC=mix(mix(vec3(.12,.115,.105),vec3(.17,.165,.155),landNoise(cw*.03+4.0))*grain,lawnC*.75,weeds*.45);
-  lotC=mix(lotC,wild*vec3(.3,.34,.22),treeM*.8);
+  lotC=mix(mix(vec3(.12,.115,.105),vec3(.17,.165,.155),landNoise(cw*.03+4.0))*grain,land,.35+.5*weeds);
+  lotC=mix(lotC,land*.75,treeM*.8);
   lotC=mix(lotC,ortho*vec3(.9,.94,.86),smoothstep(260.0,1100.0,viewDist)*.5);
  }
  ground=mix(ground,lotC,inCity);
@@ -744,7 +790,7 @@ float cityCover=0.0,cityRough=.9;
  city=mix(city,curbC,curbW);
  city=mix(city,cycleC,cycleM);
  city=mix(city,asphaltC*mix(1.0,.55,gutterM),roadM);
- cityCover=max(max(roadM,walkM),max(max(plazaM,cycleM),max(greenM,parkM)))*inCity;
+ cityCover=max(max(roadM,walkM),max(max(plazaM,cycleM),parkM))*inCity;
  cityRough=mix(mix(.92,.86,clamp(walkM+plazaM,0.0,1.0)),.9,roadM);
  ground=mix(ground,city,inCity);
 }
@@ -753,639 +799,42 @@ float cityCover=0.0,cityRough=.9;
 #ifdef LAND_CITY
 float shoreD=-24.0;
 #else
-float shoreD=shoreOn>.5?texture2D(shoreMap,vec2((vLandWorld.x-shoreBounds.x)/shoreBounds.z,(-vLandWorld.z-shoreBounds.y)/shoreBounds.w)).r:-24.0;
+float shoreD=shoreOn>.5?texture2D(shoreMap,vec2((w.x-shoreBounds.x)/shoreBounds.z,(-w.y-shoreBounds.y)/shoreBounds.w)).r:-24.0;
 #endif
 float lakeBedM=shoreOn>.5?smoothstep(-.4,.5,shoreD):waterBed,bankM=smoothstep(-3.2,-.3,shoreD)*(1.0-lakeBedM)*shoreOn;
 ground=mix(ground,ground*vec3(.58,.55,.46),bankM*.75);
 ground=mix(ground,vec3(.035,.045,.03),lakeBedM);
 diffuseColor.rgb=ground;
-`).replace('#include <roughnessmap_fragment>',`float roughnessFactor=mix(.96,.8,max(pavedM,paintM))-paintM*runoffRubber*.1;
+`).replace('#include <roughnessmap_fragment>',`float roughnessFactor=mix(mix(.97,.9,smoothstep(1.2,1.9,t)),.82,max(pavedM,paintM))-paintM*runoffRubber*.1;
 roughnessFactor=mix(roughnessFactor,cityRough,cityCover);
 roughnessFactor=mix(roughnessFactor,.63,bankM*.7);`)
   .replace('#include <normal_fragment_maps>',`#include <normal_fragment_maps>
 #ifndef LAND_SIMPLE
- vec3 grassBump=texture2D(grassNormalMap,w/3.3).xyz*2.0-1.0;
- float bumpAmount=(1.0-smoothstep(10.0,65.0,viewDist))*(1.0-pavedM)*(1.0-paintM)*(1.0-lakeBedM)*(1.0-cityCover)*.4;
- normal=normalize(normal+(viewMatrix*vec4(grassBump.x,0.0,-grassBump.y,0.0)).xyz*bumpAmount);
+// The slopes of the layer and the turn that show most here, along the plane it is laid on; they flatten with distance.
+{
+ vec4 turn=turnF>.5?turnTwo:turnOne;mat2 r=mat2(turn.x,turn.y,-turn.y,turn.x);
+ vec2 slope=(textureGrad(groundSlope,vec3(r*uv+turn.zw,layerM>.5?layerB:layerA),r*uvX,r*uvY).rg*2.0-1.0)*r;
+ slope*=(1.0-smoothstep(12.0,70.0,viewDist))*(1.0-max(pavedM,paintM)*.7)*(1.0-lakeBedM)*(1.0-cityCover)*(1.0-.4*crumbM)*.75;
+ vec3 alongU=steepM?(abs(landN.x)>abs(landN.z)?viewMatrix[2].xyz:viewMatrix[0].xyz):viewMatrix[0].xyz,alongV=steepM?viewMatrix[1].xyz:viewMatrix[2].xyz;
+ normal=normalize(normal+alongU*slope.x+alongV*slope.y);
+}
 #endif`);
   carShadowPatch(shader);
+  // What stands over a bank (a wall along its top) throws a shadow the grid's folds cut into slabs, a row of buttresses
+  // again: the steeper the ground, the less of the sun's map it takes. Its light is the smoothed normals' (smoothBankNormals).
+  shader.fragmentShader=shader.fragmentShader.replace(/carShadowMix\((getShadow\( directionalShadowMap[^;]*?vDirectionalShadowCoord\[ i \] \)),carShadowCS\)/,
+   (all,sun)=>`carShadowMix(mix(${sun},1.0,.92*smoothstep(.1,.21,1.0-abs(landN.y))),carShadowCS)`);
  };
- material.defines={...(mobile?{LAND_SIMPLE:''}:{}),...(cover&&ortho?{USE_COVER:''}:{}),...(city?{LAND_CITY:''}:{})};
- material.customProgramCacheKey=()=>'terrain-landscape-v5-'+(ortho?'ortho':'cerrado')+(cover&&ortho?'-cover':'')+(mobile?'-mobile':'')+(city?'-city':'');
+ material.defines={...(mobile?{LAND_SIMPLE:''}:{}),...(steep?{LAND_STEEP:''}:{}),...(cover&&ortho?{USE_COVER:''}:{}),...(city?{LAND_CITY:''}:{}),...(field.data?.meta?.street?{LAND_STREET:''}:{})};
+ material.customProgramCacheKey=()=>'terrain-landscape-v9-'+(ortho?'ortho':'cerrado')+(cover&&ortho?'-cover':'')+(steep?'-steep':'')+(mobile?'-mobile':'')+(city?'-city':'');
  // Kept on the material, so clearing the circuit (main.js) disposes the city map with it.
  if(city)material.cityMap=city.texture;
+ // What the verges' grass reads its colours with (verge-vegetation.js).
+ field.look={tone,photo:ortho};
  return material;
 }
 
 // --- Instanced scenery -------------------------------------------------------
-// Parts keep their index, so a vertex shared by several triangles runs the vertex shader once
-// (thousands of fans and trees). p.attrs: extra per-part floats (the fans' limb) as attributes;
-// p.colors: per-vertex data in place of p.color (the fans' flag cloth).
-function merge(parts){
- // An attr is a float or an array (a vector attribute: the trees' lobe centre); its size from the first part that has it.
- let count=0,indexCount=0;const extra=new Map();
- for(const p of parts){p.facet??=.35;const g=p.geometry;count+=g.attributes.position.count;indexCount+=g.index?g.index.count:g.attributes.position.count;for(const [k,v] of Object.entries(p.attrs??{}))if(!extra.has(k))extra.set(k,Array.isArray(v)?v.length:1);}
- const position=new Float32Array(count*3),normal=new Float32Array(count*3),color=new Float32Array(count*3),mask=new Float32Array(count),uvs=new Float32Array(count*2);
- const index=count>65535?new Uint32Array(indexCount):new Uint16Array(indexCount),more=Object.fromEntries([...extra].map(([k,n])=>[k,new Float32Array(count*n)]));let offset=0,at=0;
- for(const p of parts){
-  const pos=p.geometry.attributes.position,nor=p.geometry.attributes.normal,uv=p.leaf?p.geometry.attributes.uv:null;
-  for(let i=0;i<pos.count;i++){
-   const x=pos.getX(i),y=pos.getY(i),z=pos.getZ(i),o=offset+i;position.set([x,y,z],o*3);
-   let n=[nor.getX(i),nor.getY(i),nor.getZ(i)];
-   if(p.center){const d=[x-p.center[0],y-p.center[1],z-p.center[2]],l=Math.hypot(...d)||1;n=n.map((v,k)=>v*p.facet+d[k]/l*(1-p.facet));const l2=Math.hypot(...n);n=n.map(v=>v/l2);}
-   normal.set(n,o*3);color.set(p.colors?p.colors.subarray(i*3,i*3+3):p.color(x,y,z),o*3);mask[o]=p.mask;
-   // Leaf cards use the cluster drawn in the atlas; everything else its solid corner.
-   if(uv)uvs.set([uv.getX(i)*LEAF_SPAN,uv.getY(i)*LEAF_SPAN],o*2);else uvs.set(SOLID_UV,o*2);
-  }
-  for(const [k,n] of extra){const v=p.attrs?.[k]??0;if(n===1)more[k].fill(v,offset,offset+pos.count);else if(Array.isArray(v))for(let i=0;i<pos.count;i++)more[k].set(v,(offset+i)*n);}
-  const idx=p.geometry.index;if(idx)for(let i=0;i<idx.count;i++)index[at++]=offset+idx.getX(i);else for(let i=0;i<pos.count;i++)index[at++]=offset+i;
-  offset+=pos.count;
- }
- const g=new THREE.BufferGeometry();g.setAttribute('position',new THREE.BufferAttribute(position,3));g.setAttribute('normal',new THREE.BufferAttribute(normal,3));g.setAttribute('color',new THREE.BufferAttribute(color,3));g.setAttribute('partMask',new THREE.BufferAttribute(mask,1));g.setAttribute('uv',new THREE.BufferAttribute(uvs,2));
- for(const [k,n] of extra)g.setAttribute(k,new THREE.BufferAttribute(more[k],n));
- g.setIndex(new THREE.BufferAttribute(index,1));g.computeBoundingSphere();return g;
-}
-// Leaf atlas: one cluster of leaves over most of the square, and an opaque white corner
-// for trunks and branches. Grey-green so each tree's own colour still tints it.
-const LEAF_SPAN=.94,LEAF_RESOLUTION=512,SOLID_UV=[.985,.985];
-let leafAtlas=null;
-function leafTexture(){
- if(leafAtlas)return leafAtlas;
- const size=LEAF_RESOLUTION,data=new Uint8Array(size*size*4),rand=random(4242);
- for(let y=size-16;y<size;y++)for(let x=size-16;x<size;x++)data.set([255,255,255,255],(y*size+x)*4);
- const span=size*LEAF_SPAN,c=span/2;
- // Inner leaves first and darker: the cluster shades itself toward its middle.
- const leaves=[];
- for(let i=0;i<190;i++){const r=Math.sqrt(rand())*c*.8,a=rand()*Math.PI*2;leaves.push({x:c+Math.cos(a)*r,y:c+Math.sin(a)*r,r});}
- leaves.sort((u,v)=>u.r-v.r);
- for(const leaf of leaves){
-  const angle=rand()*Math.PI*2,len=18+rand()*18,wid=6.4+rand()*5.2,ca=Math.cos(angle),sa=Math.sin(angle);
-  const shade=.52+.4*(leaf.r/c)+rand()*.14,warm=rand()<.5,tint=warm?[1.04,1,.86]:[.9,1,.98];
-  const x0=Math.max(0,Math.floor(leaf.x-len)),x1=Math.min(Math.floor(span)-1,Math.ceil(leaf.x+len)),y0=Math.max(0,Math.floor(leaf.y-len)),y1=Math.min(Math.floor(span)-1,Math.ceil(leaf.y+len));
-  for(let y=y0;y<=y1;y++)for(let x=x0;x<=x1;x++){
-   const dx=x+.5-leaf.x,dy=y+.5-leaf.y,u=(dx*ca+dy*sa)/len,v=(-dx*sa+dy*ca)/wid;
-   if(Math.abs(u)>1||Math.abs(v)>1-u*u)continue;
-   // Lit half and a faint midrib.
-   const k=Math.min(1,shade*(v>0?1.08:.9)*(Math.abs(v)<.12?.9:1)),i=(y*size+x)*4;
-   data[i]=Math.round(255*Math.min(1,k*tint[0]));data[i+1]=Math.round(255*Math.min(1,k*tint[1]));data[i+2]=Math.round(255*Math.min(1,k*tint[2]));data[i+3]=255;
-  }
- }
- const texture=new THREE.DataTexture(data,size,size,THREE.RGBAFormat);
- texture.colorSpace=THREE.SRGBColorSpace;texture.generateMipmaps=true;texture.minFilter=THREE.LinearMipmapLinearFilter;texture.magFilter=THREE.LinearFilter;texture.anisotropy=4;texture.needsUpdate=true;
- leafAtlas=texture;return texture;
-}
-// A crown of crossed leaf cards on an ellipsoid shell. Normals point out of the crown
-// (soft, rounded light like a real canopy); inner and lower cards are darker.
-// lobe: the first lobe id of this crown; its cards fall in three sectors round it, each a lobe of its own (TREE_SHAPE).
-function leafCrown(parts,rand,{center,radii,cards,size},lobe=1){
- for(let i=0;i<cards;i++){
-  const u=rand()*2-1,a=rand()*Math.PI*2,shell=.55+.45*Math.cbrt(rand()),h=Math.sqrt(1-u*u);
-  const c=[center[0]+Math.cos(a)*h*radii[0]*shell,center[1]+u*radii[1]*shell,center[2]+Math.sin(a)*h*radii[2]*shell];
-  const s=size*(.8+rand()*.45),depth=shell,sector=Math.floor(a/(Math.PI*2/3)),mid=(sector+.5)*Math.PI*2/3;
-  const attrs={lobe:lobe+sector,lobeC:[center[0]+Math.cos(mid)*radii[0]*.4,center[1],center[2]+Math.sin(mid)*radii[2]*.4]};
-  for(let k=0;k<2;k++){
-   const g=new THREE.PlaneGeometry(s,s);g.rotateX((rand()-.5)*1.6);g.rotateY(rand()*Math.PI);g.rotateZ((rand()-.5)*.8);g.translate(...c);
-   parts.push({geometry:g,mask:1,leaf:true,center,facet:.18,attrs,color:(x,y)=>{const low=smooth(center[1]-radii[1],center[1]+radii[1]*.8,y),v=(.5+.5*low)*(.62+.38*depth);return [v,v,v];}});
-  }
- }
-}
-function branch(parts,from,to,r0,r1,bark,lobe=0){
- const d=new THREE.Vector3(...to).sub(new THREE.Vector3(...from)),len=d.length();
- const g=new THREE.CylinderGeometry(r1,r0,len,5,1,true).translate(0,len/2,0);
- g.applyQuaternion(new THREE.Quaternion().setFromUnitVectors(new THREE.Vector3(0,1,0),d.normalize()));g.translate(...from);
- parts.push({geometry:g,mask:0,color:()=>bark,attrs:{lobe,lobeC:[0,0,0]}});
-}
-// Near trees: trunk, a few limbs and a leaf-card crown (1 m tall unit; instances scale them).
-// form (near crowns of the full builds, one mesh each): 0 the plain crown; round 1 a spreading
-// crown in two lobes on a forked trunk, 2 an upright oval; tall 1 a eucalyptus with a bare trunk and
-// a thin crown on top, 2 a column widest halfway up. About the same cards in each.
-function foliageTreeGeometry(kind,seed,detail=1,form=0){
- const rand=random(seed),parts=[],bark=[.13,.11,.09],far=detail===0;
- if(kind==='tall'){
-  if(form===1){
-   branch(parts,[0,0,0],[.03,.9,0],.03,.011,bark,10);
-   for(let i=0;i<3;i++){const a=rand()*Math.PI*2,y=.6+i*.08;branch(parts,[.02,y,0],[Math.cos(a)*.13,y+.14,Math.sin(a)*.13],.008,.004,bark,10);}
-   leafCrown(parts,rand,{center:[.03,.8,0],radii:[.25,.16,.22],cards:20,size:.2},11);leafCrown(parts,rand,{center:[-.05,.63,.04],radii:[.15,.11,.14],cards:10,size:.18},14);
-  }else{
-   branch(parts,[0,0,0],[0,.8,0],.028,.012,bark,10);
-   if(!far)for(let i=0;i<3;i++){const a=rand()*Math.PI*2,y=.5+i*.1;branch(parts,[0,y,0],[Math.cos(a)*.11,y+.12,Math.sin(a)*.11],.009,.004,bark,10);}
-   leafCrown(parts,rand,form===2?{center:[0,.62,0],radii:[.25,.32,.23],cards:30,size:.21}:{center:[0,.7,0],radii:[.2,.3,.2],cards:far?9:30,size:far?.3:.2},11);
-  }
- }else if(form===1){
-  branch(parts,[0,0,0],[.02,.3,0],.055,.04,bark);
-  for(const [x,z] of [[.2,.05],[-.17,-.07]])branch(parts,[.02,.28,0],[x,.5,z],.035,.018,bark);
-  leafCrown(parts,rand,{center:[.17,.58,.06],radii:[.32,.22,.3],cards:21,size:.29},1);leafCrown(parts,rand,{center:[-.16,.55,-.07],radii:[.3,.2,.28],cards:19,size:.28},4);
- }else{
-  branch(parts,[0,0,0],[.02,form===2?.5:.42,0],.05,.03,bark);
-  if(!far)for(let i=0;i<4;i++){const a=i/4*Math.PI*2+rand()*.8;branch(parts,[.02,.36+rand()*.06,0],[Math.cos(a)*.22,.6+rand()*.12,Math.sin(a)*.22],.022,.01,bark);}
-  leafCrown(parts,rand,form===2?{center:[0,.68,0],radii:[.35,.33,.35],cards:40,size:.28}:{center:[0,.64,0],radii:[.44,.3,.44],cards:far?12:40,size:far?.42:.3},1);
- }
- return merge(parts);
-}
-// Displacement depends only on the original position, so shared corners stay welded.
-function lumpy(geometry,seed,amount){const p=geometry.attributes.position;for(let i=0;i<p.count;i++){const x=p.getX(i),y=p.getY(i),z=p.getZ(i),h=Math.sin(x*12.99+y*78.23+z*37.71+seed)*43758.5453,k=1+(h-Math.floor(h)-.5)*amount;p.setXYZ(i,x*k,y*k,z*k);}return geometry;}
-// A welded, smooth-shaded lump of foliage: no hard facets, and each corner shades once.
-function leafBlob(detail,seed,amount){const g=mergeVertices(new THREE.IcosahedronGeometry(1,detail).deleteAttribute('normal').deleteAttribute('uv'));lumpy(g,seed,amount);g.computeVertexNormals();return g;}
-
-// Unit trees (1 m tall, ~1 m crown); instances scale them. partMask marks foliage.
-// detail 1: near crowns (rounded lumps, ~250 triangles); detail 0: distant crowns, one lump (26
-// triangles), both on a trunk so a far crown never floats.
-// lean (Básico): every near lump the plain one, as the light build had before the rounder crowns.
-// Every part carries its lobe (attribute lobe: 0 the trunk, 1.. each lump of the crown; +10 on the tall kind) and the
-// lump's centre (lobeC), so TREE_SHAPE moves and sizes each lump on its own per tree: one mesh, many crowns. A distant
-// crown's one lump is lobe 9 (FAR_LUMP): the whole crown's average, sized and seated as its near lumps are together
-// (each tree's near and far crowns within about a tenth of each other in size and 1 cm in height, median), so the
-// switch at the block's distance (Baixo 55 m, Médio 80 m) does not make a crown jump.
-const FAR_LUMP=9;
-function treeGeometry(kind,seed,detail=1,lean=false){
- const rand=random(seed),parts=[],bark=[.12,.1,.075],far=detail===0,base=kind==='tall'?10:0;
- const shade=(low,high)=>(x,y)=>{const s=.5+.5*smooth(low,high,y);return [s,s,s];};
- if(kind==='tall'){
-  parts.push({geometry:far?new THREE.CylinderGeometry(.02,.034,.62,3,1,true).translate(0,.31,0):new THREE.CylinderGeometry(.018,.034,.72,4,1,true).translate(0,.36,0),mask:0,color:()=>bark,attrs:{lobe:base,lobeC:[0,0,0]}});
-  if(far)parts.push({geometry:leafBlob(0,rand()*100,.18).scale(.264,.352,.264).translate(0,.7,0),mask:1,center:[0,.7,0],facet:.12,color:shade(.4,1),attrs:{lobe:base+FAR_LUMP,lobeC:[0,.7,0]}});
-  else for(let i=0;i<4;i++){const y=.56+i*.36/4*1.3,r=.2-i*.1/4,c=[(rand()-.5)*.08,y,(rand()-.5)*.08];
-   parts.push({geometry:leafBlob(i<2&&!lean?1:0,rand()*100,.3).scale(r,r*.8,r).translate(...c),mask:1,center:c,facet:.12,color:shade(.45,1),attrs:{lobe:base+1+i,lobeC:c}});}
- }else{
-  parts.push({geometry:far?new THREE.CylinderGeometry(.03,.05,.42,3,1,true).translate(0,.21,0):new THREE.CylinderGeometry(.03,.055,.5,4,1,true).translate(0,.25,0),mask:0,color:()=>bark,attrs:{lobe:0,lobeC:[0,0,0]}});
-  const blobs=far?[[0,.65,0,.46]]:[[0,.72,0,.3],[.2,.58,.1,.24],[-.18,.6,.14,.23],[.05,.58,-.22,.24],[-.12,.5,-.1,.2]];
-  // The two largest lumps are rounder; the small ones only break the outline.
-  blobs.forEach(([x,y,z,r],i)=>{const c=[x+(rand()-.5)*.06,y,z+(rand()-.5)*.06];
-   const g=leafBlob(far||lean||i>1?0:1,rand()*100,far?.28:.35).scale(r,r*(far?.77:.85),r).translate(...c);
-   parts.push({geometry:g,mask:1,center:[0,.6,0],facet:.12,color:shade(.35,.95),attrs:{lobe:far?FAR_LUMP:1+i,lobeC:c}});});
- }
- return merge(parts);
-}
-// Unit houses. partMask: 0 plastered wall, 1 roof (instance colour), 2 fixed colour, 3 wall of a
-// laje house (bare brick, block or plaster, picked in the shader).
-function houseGeometry(flat){
- // A round building (the Mané Garrincha, a gymnasium): a drum in the instance colour, the
- // concourse below a white roof band. Unit diameter, height like the boxes (base sunk 0.35).
- if(flat==='round'){
-  const parts=[{geometry:new THREE.CylinderGeometry(.5,.5,1.13,64,1,true).translate(0,.215,0),mask:1,color:()=>[.82,.82,.8],attrs:{towerPart:0}},
-   {geometry:new THREE.CylinderGeometry(.505,.505,.22,64,1,true).translate(0,.89,0),mask:1,color:()=>[1.1,1.1,1.08]},
-   {geometry:new THREE.CylinderGeometry(.505,.505,.02,64).translate(0,.99,0),mask:1,color:()=>[.9,.9,.88]}];
-  return merge(parts);
- }
- if(flat==='laje'){
-  const parts=[{geometry:new THREE.BoxGeometry(1,1.35,1).translate(0,.325,0),mask:3,color:()=>[1,1,1],attrs:{towerPart:0}},
-   {geometry:new THREE.BoxGeometry(1.04,.05,1.04).translate(0,1.02,0),mask:1,color:()=>[1,1,1]},
-   {geometry:new THREE.CylinderGeometry(.07,.07,.13,10).translate(.22,1.11,-.2),mask:2,color:()=>[.08,.2,.42]},
-   {geometry:new THREE.BoxGeometry(1.02,.08,.03).translate(0,1.07,.5),mask:3,color:()=>[1,1,1]}];
-  return merge(parts);
- }
- const walls=new THREE.BoxGeometry(1,1.35,1).translate(0,.325,0),parts=[{geometry:walls,mask:0,color:()=>[1,1,1],attrs:{towerPart:0}}];
- if(flat)parts.push({geometry:new THREE.BoxGeometry(1.02,.06,1.02).translate(0,1.03,0),mask:1,color:()=>[1,1,1]});
- else{
-  const roof=new THREE.BufferGeometry(),e=.54,top=1.36,ridge=.22;
-  const v=[[-e,1,-e],[e,1,-e],[e,1,e],[-e,1,e],[-ridge,top,0],[ridge,top,0]];
-  const faces=[0,5,1,0,4,5,2,4,3,2,5,4,1,5,2,3,4,0];
-  roof.setAttribute('position',new THREE.Float32BufferAttribute(faces.flatMap(i=>v[i]),3));roof.computeVertexNormals();
-  parts.push({geometry:roof,mask:1,color:()=>[1,1,1]});
- }
- return merge(parts);
-}
-// A horizon tower: the walls in two boxes, the upper one (towerPart 1) set back on some towers (TOWER_VERTEX), its roof
-// and a plant room on the roof (towerPart 2: moved, sized or left off per tower). The same unit as houseGeometry(true).
-function towerGeometry(){
- return merge([{geometry:new THREE.BoxGeometry(1,1.07,1).translate(0,.185,0),mask:0,color:()=>[1,1,1],attrs:{towerPart:0}},
-  {geometry:new THREE.BoxGeometry(1,.28,1).translate(0,.86,0),mask:0,color:()=>[1,1,1],attrs:{towerPart:1}},
-  {geometry:new THREE.BoxGeometry(1.02,.06,1.02).translate(0,1.03,0),mask:1,color:()=>[1,1,1],attrs:{towerPart:1}},
-  {geometry:new THREE.BoxGeometry(.4,.05,.36).translate(0,1.085,0),mask:1,color:()=>[.78,.78,.8],attrs:{towerPart:2}}]);
-}
-// Per-instance shape of a tree, from the hash of its position (the same in the colour pass and the
-// shadow pass): a crown with its own lobes, height and seat on the trunk, a wider or narrower spread
-// across each axis and a lean that grows up the trunk.
-// The crown's form, per tree (x spread across, y squash toward its base, z lift on a longer trunk, w how far its lumps
-// stray): round kind a dome, an umbrella (wide and flat, high on its trunk: tipuanas, sibipirunas), an old uneven one
-// (lumps flung apart, one lower) or an oval; tall kind a column for a third of them (under a tenth of all the trees, no
-// more rows of cypresses) and otherwise a eucalyptus, a rounder crown high on a bare trunk. Each lump then moves,
-// sinks or rises and grows or shrinks on its own (lobe, lobeC: treeGeometry), so no two crowns are alike, and the
-// whole stands a little taller or squatter. The lumps' reach is eased in under the cap the placement keeps clear
-// (CROWN_REACH: .56 of the width round the trunk before the warps below, .27 for the tall kind).
-const TREE_SHAPE=`
-attribute float lobe;attribute vec3 lobeC;
-float treeSeedOf(){return fract(sin(dot(instanceMatrix[3].xz,vec2(12.9898,78.233)))*43758.5453);}
-vec4 treeForm(float seed,bool tall){
- float f=fract(seed*7.13);
- if(tall)return f<.35?vec4(1.0,1.0,0.0,.3):vec4(1.15,.6,.1,1.0);
- return f<.35?vec4(1.0,1.0,0.0,.45):f<.6?vec4(1.25,.62,.09,.6):f<.85?vec4(1.1,.92,0.0,1.0):vec4(.82,1.22,.02,.35);
-}
-void treeShape(inout vec3 p,float seed){
- float h1=fract(seed*91.7),h2=fract(seed*37.3),h3=fract(seed*13.1),h4=fract(seed*5.9),h5=fract(seed*23.7),h6=fract(seed*61.9);
- bool tall=lobe>9.5;vec4 form=treeForm(seed,tall);float crownBase=tall?.5:.34;
- if(partMask>.5){
-  float id=lobe-(tall?10.0:0.0),l1=fract(sin(seed*113.1+id*17.37)*43758.5453),l2=fract(l1*47.3+.17),l3=fract(l1*29.1+.53);
-  // A distant crown's one lump (FAR_LUMP) stands for the whole crown: no stray, the mean size and seat, and spread by
-  // the form as the near lumps' centres are.
-  bool whole=id>${FAR_LUMP-.5};if(whole){l1=.5;l2=.5;}
-  vec2 stray=whole?vec2(0.0):vec2(cos(l3*6.283),sin(l3*6.283))*form.w*(tall?.13:.09);
-  vec3 c=vec3(lobeC.xz*form.x+stray,crownBase+(lobeC.y-crownBase)*form.y+form.z+(l2-.5)*.09*form.w).xzy;
-  float k=.84+.32*l1;
-  p=c+(p-lobeC)*k*(whole?form.xyx:vec3(mix(1.0,form.x,.5),mix(1.0,form.y,.6),mix(1.0,form.x,.5)));
-  float r=length(p.xz),cap=tall?.27:.56,knee=cap*.7;
-  if(r>knee)p.xz*=(knee+(cap-knee)*(1.0-exp(-(r-knee)/(cap-knee))))/r;
-  float a=atan(p.z,p.x+1e-5);
-  p.xz*=1.0+.16*sin(a*3.0+h1*6.283)+.08*sin(a*5.0+h2*6.283);
-  p.y=.4+(p.y-.4)*(.85+.3*h3)-.06*h4;
- }else p.y+=form.z*smoothstep(.12,.45,p.y);
- p.x*=.87+.26*h2;p.z*=.87+.26*h5;p.y*=.84+.32*h6;
- p.xz+=vec2(cos(h1*6.283+h4*3.0),sin(h1*6.283+h4*3.0))*(.015+.045*h3)*p.y*p.y;
-}`;
-// The tree's own vertex work, shared by the colour and shadow passes; each tree sways on its own.
-const TREE_VERTEX=`
-#ifdef USE_INSTANCING
- float treeSeed=treeSeedOf();
- treeShape(transformed,treeSeed);
- float sway=sin(landTime*1.4+instanceMatrix[3].x*.07+instanceMatrix[3].z*.05)*.012*(.7+.6*fract(treeSeed*3.3))*partMask*position.y;
- transformed.x+=sway;transformed.z+=sway*.6;
-#endif`;
-// Grandstand fans: one merged figure posed per instance (fanData: pose, seed, sun share, sky share).
-// Poses: 0 seated, 1 arms folded, 2 phone up, 3 elbows on knees, 4 standing, 5 standing and cheering,
-// 6 waving a flag seated, 7 standing with it. Limbs (attribute): 0 torso, 1-2 left upper arm and
-// forearm, 3-4 right, 5 thighs, 6 shins, 7 head, 8 the flag in the right hand.
-// The flag hand's elbow and hand (fanGeometry), and the top of the flag's stick, where its cloth hangs from.
-const FAN_ELBOW=[.21,.47,.1],FAN_HAND=[.12,.35,.34],FLAG_TOP=(()=>{const d=FAN_HAND.map((v,i)=>v-FAN_ELBOW[i]),l=Math.hypot(...d);return FAN_HAND.map((v,i)=>v+d[i]/l*.62);})();
-const FAN_POSE=`
-const vec3 FLAG_TOP=vec3(${FLAG_TOP.map(v=>v.toFixed(4)).join(',')});
-mat3 fanX(float a){float c=cos(a),s=sin(a);return mat3(1.0,0.0,0.0,0.0,c,s,0.0,-s,c);}
-mat3 fanY(float a){float c=cos(a),s=sin(a);return mat3(c,0.0,-s,0.0,1.0,0.0,s,0.0,c);}
-void fanPose(inout vec3 p,inout vec3 n){
- float pose=fanData.x,seed=fanData.y,t=landTime*(.7+.6*fract(seed*7.31))+seed*61.0;
- bool flagPart=limb>7.5;
- if(flagPart&&pose<5.5){p=vec3(0.0);return;}
- float side=flagPart?1.0:(p.x<0.0?-1.0:1.0);
- bool standing=pose>3.5&&pose<5.5||pose>6.5;
- // Now and then a fan gets excited: a bounce in the seat, cheering harder.
- float excite=clamp((sin(t*.21)-.5)*2.0,0.0,1.0);
- float a=0.0,b=0.0,c=0.0,lean=0.0;
- if(pose<.5)a=-.08*excite*max(0.0,sin(t*7.0));
- else if(pose<1.5){a=-.15;b=-.65;c=-side*1.25;}
- else if(pose<2.5){if(side>0.0){a=-.55;b=-1.3;c=-.45;}}
- else if(pose<3.5){a=.3;b=.4;lean=.4;}
- else if(pose<4.5){a=.22;b=1.0;}
- else if(pose<5.5){a=-2.65+(.15+.25*excite)*sin(t*6.0+side);b=.25;c=side*.3;}
- else if(side>0.0){a=-2.35+.45*sin(t*4.5);b=.1;}
- else if(standing){a=.22;b=1.0;}
- // Every flag its own size (.7-1.3, from the top of the stick); the cloth ripples away from the stick (colour:
- // distance from it, face side).
- if(flagPart&&partMask>4.5){p=FLAG_TOP+(p-FLAG_TOP)*(.7+.6*fract(seed*3.77));p+=normal*color.g*sin(t*11.0-color.r*5.0)*.06*color.r;}
- if(limb>.5&&limb<4.5||flagPart){
-  vec3 S=vec3(side*.2,.76,0.0),E=vec3(side*.21,.47,.1);
-  if(limb>1.5&&limb<2.5||limb>3.5){mat3 f=fanY(c)*fanX(b);p=E+f*(p-E);n=f*n;}
-  mat3 u=fanX(a);p=S+u*(p-S);n=u*n;
- }
- if(limb>6.5&&limb<7.5){
-  // The head looks around on its own, or down at the phone.
-  float nod=pose>1.5&&pose<2.5?.38:.06*sin(t*.71);
-  mat3 h=fanY((fract(seed*13.7)-.5)*.8+.18*sin(t*.37)+.06*sin(t*1.13))*fanX(nod);vec3 N=vec3(0.0,.8,0.0);p=N+h*(p-N);n=h*n;
- }
- if(lean>0.0&&(limb<4.5||limb>6.5)){mat3 l=fanX(lean);vec3 H=vec3(0.0,.3,0.0);p=H+l*(p-H);n=l*n;}
- if(standing&&limb>4.5&&limb<6.5){
-  mat3 r=fanX(1.45);vec3 H=vec3(side*.09,.3,.02),K=vec3(side*.1,.3,.38);
-  if(limb<5.5){p=H+r*(p-H);n=r*n;}else p+=H+r*(K-H)-K;
- }
- p.y+=standing?.33:excite*max(0.0,sin(t*7.0))*.035;
- // Build and the way they sit: slim or broad, tall or short, turned toward a neighbour or the action (about ±22°).
- vec3 build=vec3(.88+.3*fract(seed*3.31),.92+.16*fract(seed*9.17),.9+.2*fract(seed*3.31));
- mat3 y=fanY((fract(seed*5.13)-.5)*.76);p=y*(p*build);n=normalize(y*(n/build));
-}`;
-// A house's own shape, shared by the colour and shadow passes (houseDepthMaterial).
-const HOUSE_VERTEX=`
- float houseSeed=fract(sin(dot(instanceMatrix[3].xz,vec2(12.9898,78.233)))*43758.5453);
- if(partMask>.5&&partMask<1.5&&position.y>1.07&&position.y<1.4){
-  // Pitched roofs: each its own pitch, as a pyramid, a hip or a gable.
-  float ridge=fract(houseSeed*23.9);
-  transformed.y=1.0+(position.y-1.0)*(.65+.8*fract(houseSeed*41.3));
-  if(position.y>1.3)transformed.x=position.x*(ridge<.2?.25:ridge<.6?1.0:ridge<.8?1.6:2.45);
- }
- if(partMask>1.5&&partMask<2.5){
-  // A laje's water tank: on any corner, or none.
-  transformed.xz*=vec2(fract(houseSeed*7.3)<.5?-1.0:1.0,fract(houseSeed*3.1)<.5?-1.0:1.0);
-  if(fract(houseSeed*11.7)<.3)transformed=vec3(0.0);
- }`;
-// A horizon tower (towerGeometry) set back once, about four in ten of the tall ones: the upper floors narrower from a
-// height of its own, the lower block's roof a terrace. Colour pass only: the horizon casts no shadows.
-const TOWER_VERTEX=`
- if(towerPart>1.5){
-  // The plant room: off centre, its own size, and on about a third of the towers none.
-  vec2 plantAt=(vec2(fract(houseSeed*3.7),fract(houseSeed*9.3))-.5)*.4;
-  transformed.xz=plantAt+position.xz*(.6+.8*fract(houseSeed*6.1));transformed.y=1.06+(position.y-1.06)*(.4+.8*fract(houseSeed*2.9));
-  if(fract(houseSeed*12.3)<.33)transformed=vec3(0.0,1.0,0.0);
- }
- if(vPartScale.y>30.0&&fract(houseSeed*17.9)<.42){
-  if(abs(position.y-.72)<.005)transformed.y=.3+.5*fract(houseSeed*8.1);
-  if(towerPart>.5)transformed.xz*=.6+.25*fract(houseSeed*5.3);
- }`;
-// The stands' lamps on a fan after dark (as a light of this intensity; the moon is .2, the day's sun 7).
-const STAND_LAMP=2.2;
-function sceneryMaterial(kind,{foliage=false,plain=false}={}){
- const material=new THREE.MeshStandardMaterial({name:{tree:'Arvores_instanciadas',house:'Casas_instanciadas',crowd:'Torcida_instanciada'}[kind],vertexColors:true,roughness:kind==='tree'?.88:.82,metalness:0});
- if(foliage)Object.assign(material,{map:leafTexture(),alphaTest:.45,alphaToCoverage:true,side:THREE.DoubleSide});
- material.onBeforeCompile=shader=>{
-  if(foliage){
-   // Keep the leaves' coverage in the smaller mipmaps (they would thin out with distance),
-   // and give both faces of a card the crown's outward normal. A card seen edge-on fades out
-   // instead of drawing a thin line across the crown.
-   shader.fragmentShader=shader.fragmentShader.replace('#include <map_fragment>',`
-vec4 leafTexel=texture2D(map,vMapUv);
-float leafLod=max(0.0,log2(max(length(dFdx(vMapUv*${LEAF_RESOLUTION}.0)),length(dFdy(vMapUv*${LEAF_RESOLUTION}.0)))));
-leafTexel.a=min(1.0,leafTexel.a*(1.0+leafLod*.3));
-vec3 cardNormal=normalize(cross(dFdx(vViewPosition),dFdy(vViewPosition)));
-if(vMapUv.x<.95)leafTexel.a*=mix(1.0,smoothstep(.07,.3,abs(dot(cardNormal,normalize(vViewPosition)))),1.0-smoothstep(1.5,3.5,leafLod));
-diffuseColor*=leafTexel;`).replace('#include <normal_fragment_begin>',`#include <normal_fragment_begin>
-#if defined(DOUBLE_SIDED) && !defined(FLAT_SHADED)
- normal*=faceDirection;
- nonPerturbedNormal=normal;
-#endif`).replace('#include <lights_fragment_end>',`#include <lights_fragment_end>
-#if NUM_DIR_LIGHTS > 0
- // Sunlight through the leaves when the sun is behind the crown.
- float leafBack=pow(max(dot(normalize(-vViewPosition),directionalLights[0].direction),0.0),5.0);
- reflectedLight.directDiffuse+=diffuseColor.rgb*directionalLights[0].color*leafBack*.4*step(vMapUv.x,.95);
-#endif`);
-  }
-  shader.uniforms.landTime=shared.time;
-  shader.vertexShader=shader.vertexShader.replace('#include <common>',`#include <common>
-attribute float partMask;uniform float landTime;varying float vPart;varying vec3 vPartLocal,vPartNormal,vPartScale;
-#ifdef CROWD
-varying vec2 vFanLight;varying vec3 vFlag,vFlagB,vFanFront;varying float vLampPool;
-#endif
-#ifdef HOUSES
-varying float vHouseSeed;attribute float towerPart;
-#endif
-#if defined(TREES)&&defined(USE_INSTANCING)
-${TREE_SHAPE}
-#endif
-#if defined(CROWD)&&defined(USE_INSTANCING)
-attribute float limb;attribute vec4 fanData;
-${FAN_POSE}
-#endif`).replace('#include <beginnormal_vertex>',`#include <beginnormal_vertex>
-#if defined(CROWD)&&defined(USE_INSTANCING)
- vec3 fanP=position;fanPose(fanP,objectNormal);
-#endif`).replace('#include <color_vertex>',`
-vPart=partMask;vPartLocal=position;vPartNormal=normal;vPartScale=vec3(1.0);
-vColor=vec4(1.0);
-#ifdef USE_COLOR
- vColor.rgb*=color;
-#endif
-#ifdef CROWD
- vFanLight=vec2(1.0);vFlag=vec3(0.0,0.0,-1.0);vFlagB=vec3(1.0);vFanFront=vec3(0.0,0.0,1.0);vLampPool=1.0;
-#endif
-#ifdef HOUSES
- vHouseSeed=0.0;
-#endif
-#ifdef USE_INSTANCING
- vPartScale=vec3(length(instanceMatrix[0].xyz),length(instanceMatrix[1].xyz),length(instanceMatrix[2].xyz));
-#endif
-#ifdef USE_INSTANCING_COLOR
- #ifdef HOUSES
-  float seed=fract(sin(dot(instanceMatrix[3].xz,vec2(12.9898,78.233)))*43758.5453);vHouseSeed=seed;
-  vec3 wall=seed<.3?vec3(.62,.6,.55):seed<.5?vec3(.66,.55,.36):seed<.65?vec3(.55,.36,.27):seed<.8?vec3(.38,.46,.5):vec3(.48,.47,.44);
-  // Paint ages differently on every building; towers drift toward concrete, beige, terracotta or blue glass.
-  wall*=.84+.26*fract(seed*7.7);
-  // (A third of them dark blue-grey glass, so the skyline is not one pale grey.)
-  if(vPartScale.y>9.0){float k=fract(seed*19.3);wall=mix(wall,k<.28?vec3(.5,.5,.48):k<.5?vec3(.6,.53,.42):k<.64?vec3(.46,.3,.24):vec3(.1,.13,.17),k<.64?.6:.8)*(.66+.42*fract(seed*43.1));}
-  // Laje houses: mostly bare orange brick, some grey block, some painted.
-  vec3 brick=seed<.55?vec3(.4,.19,.1)*(.85+.3*fract(seed*17.0)):seed<.75?vec3(.36,.36,.34):wall;
-  // Water tanks: blue fibreglass, grey fibre cement or a concrete box.
-  float tank=fract(seed*29.7);
-  vec3 tankColor=tank<.55?vec3(1.0):tank<.8?vec3(3.75,1.5,.71):vec3(5.6,2.1,.9);
-  vec3 roof=instanceColor.rgb*(.85+.3*fract(seed*61.3));
-  vColor.rgb*=partMask>2.5?brick:partMask>1.5?tankColor:mix(wall,roof,partMask);
- #elif defined(CROWD)
-  // partMask: 0 fixed colour, 1 shirt (instance colour), 2 skin, 3 trousers, 4 hair or cap, 5 flag cloth.
-  float who=fract(sin(dot(instanceMatrix[3].xz,vec2(12.9898,78.233)))*43758.5453),who2=fract(who*91.7),who3=fract(who*37.3);
-  vec3 skinTone=mix(vec3(.6,.4,.28),vec3(.16,.09,.055),who2*who2*.85+who2*.15);
-  vec3 trousers=who3<.45?vec3(.05,.08,.15):who3<.7?vec3(.03,.03,.035):who3<.85?vec3(.28,.24,.16):vec3(.36,.36,.38);
-  vec3 hairOrCap=who<.22?instanceColor.rgb*.8:who<.3?vec3(.7,.7,.68):who<.36?vec3(.03,.03,.035):who3<.2?vec3(.25,.18,.1):vec3(.03,.025,.02);
-  #ifdef USE_INSTANCING
-   // Each flag from the clubs' colours: Brazil's green (with its yellow diamond on some), Brazil's yellow, white, a
-   // blue or a red team's, or the fan's own shirt; plain or in two halves, across or down (FLAG_PATTERN).
-   float fk=fract(fanData.y*5.7),fp=fract(fanData.y*29.1);
-   vec3 green=vec3(.02,.24,.07),yellow=vec3(.5,.4,.04),white=vec3(.55,.55,.53),blue=vec3(.03,.07,.26),red=vec3(.36,.04,.04);
-   vec3 flag=fk<.3?green:fk<.45?yellow:fk<.55?white:fk<.66?blue:fk<.77?red:instanceColor.rgb;
-   vFlagB=fk<.3?yellow:fk<.45?green:fk<.55?(fp<.5?red:blue):fk<.66?white:fk<.77?(fp<.5?white:vec3(.03)):white;
-   vFlag=vec3(color.r,color.b,partMask>4.5?(fk<.3&&fp>.55?3.0:fp<.35?0.0:fp<.7?1.0:2.0):-1.0);
-   vFanLight=fanData.zw;
-   // Where the fan looks (the figure's +z) and how near a lamp of the stand's roof it sits: the fixtures every few metres
-   // along the row, each pool a little off the last (vLampPool, 1 under a lamp).
-   mat3 fanTurn=mat3(modelMatrix)*mat3(instanceMatrix);vec3 fanRow=normalize(fanTurn*vec3(1.0,0.0,0.0));vFanFront=normalize(fanTurn*vec3(0.0,0.0,1.0));
-   float fanAlong=dot((modelMatrix*instanceMatrix[3]).xz,fanRow.xz);
-   vLampPool=(.5+.5*cos(fanAlong*1.05+who*.7))*(.78+.22*cos(fanAlong*.19+who2*2.0));
-  #else
-   vec3 flag=instanceColor.rgb;
-  #endif
-  vColor.rgb=partMask>4.5?flag:vColor.rgb*(partMask<.5?vec3(1.0):partMask<1.5?instanceColor.rgb:partMask<2.5?skinTone:partMask<3.5?trousers:hairOrCap);
- #elif defined(TREES)
-  // Each tree its own shade and hue on top of the palette, younger yellower leaves on top of
-  // some crowns, and pale or dark bark.
-  float tint=fract(sin(dot(instanceMatrix[3].xz,vec2(12.9898,78.233)))*43758.5453);
-  vec3 leaf=instanceColor.rgb*(.86+.28*fract(tint*17.3))*mix(vec3(1.05,1.0,.84),vec3(.93,1.0,1.08),fract(tint*31.7));
-  leaf*=mix(vec3(1.0),vec3(1.08,1.05,.84),smoothstep(.55,.95,position.y)*fract(tint*7.7));
-  // Each lump a shade of its own (a younger, yellower one now and then), and the crown's shade: a lump's underside and
-  // the lower lumps darker, so a crown has a lit top and a deep core instead of flat facets (the untextured crowns).
-  float lump=fract(sin(tint*91.3+lobe*7.77)*4375.5);
-  leaf*=(.9+.2*lump)*mix(vec3(1.0),vec3(1.07,1.04,.85),step(.78,fract(lump*13.1))*.7);
-  #ifndef USE_MAP
-   vec3 fromLump=position-lobeC;
-   leaf*=mix(.66,1.0,smoothstep(-.8,.55,fromLump.y/max(length(fromLump),1e-3)))*mix(.86,1.0,smoothstep(lobe>9.5?.55:.48,lobe>9.5?.85:.7,lobeC.y));
-  #endif
-  vColor.rgb*=partMask>.5?leaf:vec3(.75+.5*fract(tint*53.1));
- #else
-  vColor.rgb*=mix(vec3(1.0),instanceColor.rgb,partMask);
- #endif
-#endif`).replace('#include <begin_vertex>',`#include <begin_vertex>
-#if defined(TREES)
-${TREE_VERTEX}
-#endif
-#if defined(CROWD)&&defined(USE_INSTANCING)
- transformed=fanP;
-#endif
-#if defined(HOUSES)&&defined(USE_INSTANCING)
-${HOUSE_VERTEX}
-${TOWER_VERTEX}
- vPartLocal=transformed;
-#endif`);
-  if(kind==='crowd'){
-   shader.uniforms.standLights=STAND_LIGHTS;
-   shader.fragmentShader=shader.fragmentShader.replace('#include <common>','#include <common>\nvarying vec2 vFanLight;varying vec3 vFlag,vFlagB,vFanFront;varying float vLampPool;uniform float standLights;').replace('#include <color_fragment>',`#include <color_fragment>
-// A flag's second colour (vFlag: across and down the cloth, pattern): on one half, across or down, or Brazil's diamond.
-vec2 flagEdge=fwidth(vFlag.xy)+.02;
-if(vFlag.z>-.5){
- float second=vFlag.z<.5?0.0:vFlag.z<1.5?smoothstep(.5-flagEdge.x,.5+flagEdge.x,vFlag.x):vFlag.z<2.5?smoothstep(.5-flagEdge.y,.5+flagEdge.y,vFlag.y):1.0-smoothstep(.4-flagEdge.x,.4+flagEdge.x,abs(vFlag.x-.5)*1.3+abs(vFlag.y-.5));
- diffuseColor.rgb=mix(diffuseColor.rgb,vFlagB,second);
-}`).replace('#include <lights_fragment_end>',`#include <lights_fragment_end>
-// Under the stand's roof: the sun reaches only some rows, and the back rows see little sky.
-reflectedLight.directDiffuse*=vFanLight.x;reflectedLight.directSpecular*=vFanLight.x;
-reflectedLight.indirectDiffuse*=vFanLight.y;reflectedLight.indirectSpecular*=vFanLight.y;
-#if NUM_DIR_LIGHTS > 0
- // Even in the roof's shade a fan has a side toward the sun (the light bounced off the sunlit track and apron) and one
- // away from it, and more sky on the shoulders than the lap: wrapped light, so torsos are not lit flat like cut-outs.
- float fanWrap=clamp((dot(normal,directionalLights[0].direction)+.6)/1.6,0.0,1.0);
- reflectedLight.indirectDiffuse*=mix(.8,1.3,fanWrap)*(.9+.16*inverseTransformDirection(normal,viewMatrix).y);
-#endif
-// After dark the stands' lamps (STAND_LIGHTS, weather.js): the fixtures along the roof's front edge over the rows and the
-// track's floodlights before them, a warm light from above and in front of each fan (under the roof too: the lamps hang
-// there), stronger under a fixture, wrapped round the shoulders so a torso is not lit flat.
-if(standLights>0.0){
- vec3 lampUp=normalize((viewMatrix*vec4(0.0,1.0,0.0,0.0)).xyz),lampFront=normalize((viewMatrix*vec4(vFanFront,0.0)).xyz);
- float lampLit=clamp((dot(normal,normalize(lampUp*.8+lampFront*.6))+.5)/1.5,0.0,1.0)*(.7+.3*vLampPool);
- reflectedLight.directDiffuse+=diffuseColor.rgb*RECIPROCAL_PI*vec3(1.0,.9,.76)*(${STAND_LAMP.toFixed(2)}*standLights*lampLit);
-}`);
-  }
-  if(kind==='tree'){
-   shader.fragmentShader=shader.fragmentShader.replace('#include <common>','#include <common>\nvarying float vPart;varying vec3 vPartLocal,vPartNormal,vPartScale;').replace('#include <color_fragment>',`#include <color_fragment>
-// Fine vertical bark fissures use world metre scale and vanish before aliasing.
-if(vPart<.5){
- float barkAlong=(vPartLocal.x+vPartLocal.z)*max(vPartScale.x,vPartScale.z);
- float barkUp=vPartLocal.y*vPartScale.y;
- float barkRidge=.5+.5*sin(barkAlong*57.0+sin(barkUp*3.7)*1.1);
- float barkDetail=1.0-smoothstep(.04,.15,fwidth(barkAlong));
- float rootMoss=1.0-smoothstep(.2,1.5,barkUp);
- diffuseColor.rgb*=mix(1.0,.7+barkRidge*.55,barkDetail);
- diffuseColor.rgb=mix(diffuseColor.rgb,diffuseColor.rgb*vec3(.75,1.04,.62),rootMoss*.45);
-}
-#if !defined(USE_MAP)&&!defined(TREE_PLAIN)
-// Untextured crowns (the light builds): clumps of lighter and darker leaves in the crown's own space,
-// so a lump reads as foliage rather than a smooth ball; gone before it would shimmer. Not on Básico
-// (TREE_PLAIN): the cheapest level keeps its plain lumps and saves the eight hashes a crown pixel.
-vec3 clump=vPartLocal*vec3(19.0,23.0,19.0);
-float clumpDetail=(1.0-smoothstep(.35,.9,fwidth(clump.y)))*step(.5,vPart),leafBump=.5;
-if(clumpDetail>0.0){
- vec3 ci=floor(clump),cf=fract(clump);cf=cf*cf*(3.0-2.0*cf);
- #define CLUMP(o) fract(sin(dot(ci+o,vec3(12.99,78.23,37.71)))*43758.55)
- float cn=mix(mix(mix(CLUMP(vec3(0,0,0)),CLUMP(vec3(1,0,0)),cf.x),mix(CLUMP(vec3(0,1,0)),CLUMP(vec3(1,1,0)),cf.x),cf.y),mix(mix(CLUMP(vec3(0,0,1)),CLUMP(vec3(1,0,1)),cf.x),mix(CLUMP(vec3(0,1,1)),CLUMP(vec3(1,1,1)),cf.x),cf.y),cf.z);
- diffuseColor.rgb*=mix(1.0,.66+.62*cn*cn,clumpDetail)*mix(vec3(1.0),vec3(1.06,1.04,.9),cn*clumpDetail);
- leafBump=cn;
-}
-// The clumps also stand out of the lump (about 20 cm), lit on their own: the big flat facets of a near crown break up.
-vec2 leafSlope=vec2(dFdx(leafBump),dFdy(leafBump))*.22*clumpDetail;
-#endif`).replace('#include <normal_fragment_maps>',`#include <normal_fragment_maps>
-#if !defined(USE_MAP)&&!defined(TREE_PLAIN)
-{
- vec3 leafSx=dFdx(-vViewPosition),leafSy=dFdy(-vViewPosition),leafR1=cross(leafSy,normal),leafR2=cross(normal,leafSx);
- float leafDet=dot(leafSx,leafR1);
- if(vPart>.5&&abs(leafDet)>1e-12)normal=normalize(abs(leafDet)*normal-sign(leafDet)*(leafSlope.x*leafR1+leafSlope.y*leafR2));
-}
-#endif`).replace('#include <lights_fragment_end>',`#include <lights_fragment_end>
-#ifndef USE_MAP
-// Untextured crowns are solid lumps: let in the skylight a real crown gets between its leaves and
-// the sun through them when it is behind the tree, so a backlit crown is dark green, not black.
-if(vPart>.5){
- reflectedLight.indirectDiffuse*=1.25;
- #if NUM_DIR_LIGHTS > 0
-  float leafBack=pow(max(dot(normalize(-vViewPosition),directionalLights[0].direction),0.0),4.0);
-  reflectedLight.directDiffuse+=diffuseColor.rgb*directionalLights[0].color*(.03+.16*leafBack);
- #endif
-}
-#endif`);
-  }
-  if(kind!=='house')return;
-  shader.uniforms.houseLight=EFFECT_LIGHT;shader.uniforms.skylineFar=SKYLINE_FAR;
-  shader.fragmentShader=shader.fragmentShader.replace('#include <common>','#include <common>\nvarying float vPart,vHouseSeed;varying vec3 vPartLocal,vPartNormal,vPartScale;uniform float houseLight,skylineFar;').replace('#include <color_fragment>',`#include <color_fragment>
-// Night (weather.js EFFECT_LIGHT: 1 by day, .62 at dusk, under .05 at night): a share of the windows lit from inside.
-float houseWindow=0.0,houseNight=1.0-smoothstep(.08,.75,houseLight);
-// Every building its own window grid: cell width and floor height, window size, ribbon glazing
-// on some towers, and each window dark, lit or curtained. (Derivatives taken before the branch.)
-float hs=vHouseSeed,h2=fract(hs*13.7),h3=fract(hs*29.3),h4=fract(hs*51.9);
-float along=abs(vPartNormal.x)>.5?vPartLocal.z*vPartScale.z:vPartLocal.x*vPartScale.x,up=vPartLocal.y*vPartScale.y;
-vec2 g=vec2(along,up)/vec2(2.4+1.6*h2,2.75+.55*h3);
-// Where a cell is a few pixels wide the grid would alias: show its average instead.
-float detail=1.0-smoothstep(.15,.4,max(fwidth(g.x),fwidth(g.y)));
-if((vPart<.5||vPart>2.5)&&abs(vPartNormal.y)<.5){
- float tower=step(9.0,vPartScale.y),ribbon=tower*step(.55,fract(hs*3.9));
- vec2 fill=mix(vec2(.32+.3*h4,.36+.22*fract(hs*7.3)),vec2(.92,.6),ribbon),f=fract(g);
- float inside=step(.5,up)*step(up,vPartScale.y-.2);
- houseWindow=step(abs(f.x-.5),fill.x*.5)*step(abs(f.y-.55),fill.y*.5)*inside;
- float frame=step(abs(f.x-.5),fill.x*.5+.03)*step(abs(f.y-.55),fill.y*.5+.04)*(1.0-houseWindow)*inside*(1.0-ribbon);
- // Rain streaks under the sills, grime rising from the pavement, a band at each floor slab.
- float streak=(1.0-houseWindow)*step(abs(f.x-.5),fill.x*.45)*(1.0-smoothstep(0.0,.4,f.y))*.12;
- float grime=1.0-(.18+.2*fract(hs*71.1))*(1.0-smoothstep(0.0,1.4,up));
- float slab=vPartScale.y>7.0?(1.0-smoothstep(0.0,.02,abs(f.y-.06)))*.18:0.0;
- float course=vPart>2.5?(1.0-smoothstep(0.0,.12,fract(up/.2)))*.15:0.0;
- // A darker plant floor or parapet on top of a tower.
- float crown=tower*step(vPartScale.y-1.5-2.5*h3,up);
- float state=fract(sin(dot(floor(g)+hs*17.0,vec2(12.99,78.23)))*43758.55);
- vec3 glass=state<.62?vec3(.02,.025,.03):state<.86?vec3(.09,.08,.065):vec3(.17,.14,.1);
- // Tenants: blocks of a few bays and floors, each with its own blinds, glass tone and lights, so a tower far off is still
- // mottled instead of one flat pale box (blockDetail: while a block is a few pixels or more), and a plant floor of
- // louvres every 6-11 floors on the towers.
- vec2 blockSize=vec2(3.0+2.0*fract(hs*5.1),2.0+2.0*fract(hs*8.7)),gb=floor(g/blockSize);
- float blk=fract(sin(dot(gb+hs*31.0,vec2(41.3,17.9)))*43758.55),blockDetail=1.0-smoothstep(.45,1.1,max(fwidth(g.x)/blockSize.x,fwidth(g.y)/blockSize.y));
- float plantEvery=6.0+floor(6.0*fract(hs*2.3)),plant=tower*inside*step(fract(g.y/plantEvery)*plantEvery,1.0),plantDetail=1.0-smoothstep(.3,.7,fwidth(g.y));
- houseWindow*=1.0-plant;
- vec3 near=diffuseColor.rgb*grime*(1.0-streak-course)*mix(.93,1.06,blk)+slab;
- near=mix(near,vec3(.78,.77,.74),frame*.8);
- near=mix(near,glass*mix(.8,1.25,blk),houseWindow*.92);
- near=mix(near,vec3(.16,.165,.17),plant*.85);
- vec3 far=mix(diffuseColor.rgb*grime,vec3(.04,.045,.05)*mix(.7,1.8,blk*blockDetail),fill.x*fill.y*.8*inside);
- far*=mix(1.0,mix(.74,1.16,blk),blockDetail*tower)*(1.0-plant*plantDetail*.3);
- diffuseColor.rgb=mix(far,near,detail)*(1.0-crown*.3);
- // At night about a quarter of the blocks are in (warm homes, a cool office now and then): their windows lit one by one up
- // close, as the block's average glow farther off, and as the building's own share beyond that.
- if(houseNight>0.0){
-  float occupied=pow(blk,2.6)*(1.0-plant);
-  float lit=mix(mix(.2*fill.x*fill.y*inside,fill.x*fill.y*inside*occupied,blockDetail),houseWindow*step(fract(state*7.13),occupied*.95),detail);
-  totalEmissiveRadiance+=houseNight*lit*mix(vec3(1.0,.66,.34),vec3(.72,.78,.86),step(.72,fract(blk*9.1)))*1.1;
- }
- houseWindow*=detail;
-}`).replace('#include <roughnessmap_fragment>',`#include <roughnessmap_fragment>
-// Glass is smooth: it mirrors the sky and the neighbours instead of looking painted on.
-roughnessFactor=mix(roughnessFactor,.06,houseWindow);`).replace('#include <normal_fragment_begin>',`#include <normal_fragment_begin>
-// What the vertex shader reshapes above the walls (each roof's own pitch and ridge, the tanks moved or mirrored)
-// takes its normal from the screen derivatives; walls and the round drums keep their own (a flat-shaded drum
-// showed its 64 facets as stripes). Derivatives taken before the branch.
-vec3 houseFacet=normalize(cross(dFdx(vViewPosition),dFdy(vViewPosition)));
-if(vPart>.5&&vPart<2.5&&vPartLocal.y>1.0){normal=houseFacet;nonPerturbedNormal=normal;}`).replace('#include <fog_fragment>',`#ifdef USE_FOG
- // The skyline's towers stand beyond the fog's far end: their feet melt into the ground haze with the land round them,
- // but above it up to half of their own tone stays, so their facades, setbacks and lit blocks read through the haze.
- // Only where the fog reaches far (a clear day's Média view and beyond: a short view, a drizzle or the rain keep them in
- // it, as the land round them), and every tower is wholly fog before the view's far end cuts it (skylineFar: the
- // camera's far plane, main.js applyViewDistance; Curta's 1.9 km sliced the towers standing past it).
- #ifdef FOG_EXP2
-  float fogFactor=1.0-exp(-fogDensity*fogDensity*vFogDepth*vFogDepth),fogReach=0.0;
- #else
-  float fogFactor=smoothstep(fogNear,fogFar,vFogDepth),fogReach=fogFar;
- #endif
- if(vPartScale.y>30.0)fogFactor=min(fogFactor,mix(1.0,.45,smoothstep(6.0,55.0,up)*smoothstep(1850.0,2300.0,fogReach)));
- fogFactor=max(fogFactor,smoothstep(skylineFar*.8,skylineFar*.97,vFogDepth));
- gl_FragColor.rgb=mix(gl_FragColor.rgb,fogColor,fogFactor);
-#endif`);
- };
- material.defines={tree:{TREES:'',...(plain?{TREE_PLAIN:''}:{})},house:{HOUSES:''},crowd:{CROWD:''}}[kind];
- material.customProgramCacheKey=()=>'scenery-'+kind+(foliage?'-foliage':'')+(plain?'-plain':'')+'-v12';
- return material;
-}
-// The trees' shadows take the same shape as the trees (lean, crown): the shadow pass draws them
-// with this material, which keeps the vertex work of sceneryMaterial('tree').
-// (The shadow pass gives it the tree material's leaf map, cut-out and side; like the default depth
-// material it replaces, its program is built on the first frame with shadows: the shadow pass draws
-// without the scene's fog, so a compile at loading would build another one.)
-function treeDepthMaterial(){
- const material=new THREE.MeshDepthMaterial();
- material.onBeforeCompile=shader=>{
-  shader.uniforms.landTime=shared.time;
-  shader.vertexShader=shader.vertexShader.replace('#include <common>',`#include <common>
-attribute float partMask;uniform float landTime;
-#ifdef USE_INSTANCING
-${TREE_SHAPE}
-#endif`).replace('#include <begin_vertex>','#include <begin_vertex>\n'+TREE_VERTEX);
- };
- material.customProgramCacheKey=()=>'scenery-tree-depth-v3';
- return material;
-}
-// The same for the houses that reshape (pitched roofs, laje tanks): their shadows take each roof's pitch and
-// ridge and each tank's corner (or none). Built on the first frame with shadows, like the trees'.
-function houseDepthMaterial(){
- const material=new THREE.MeshDepthMaterial();
- material.onBeforeCompile=shader=>{
-  shader.vertexShader=shader.vertexShader.replace('#include <common>','#include <common>\nattribute float partMask;').replace('#include <begin_vertex>',`#include <begin_vertex>
-#ifdef USE_INSTANCING
-${HOUSE_VERTEX}
-#endif`);
- };
- material.customProgramCacheKey=()=>'scenery-house-depth-v1';
- return material;
-}
 // A shadow program of its own is built the first time the shadow pass draws one of its meshes. One mesh per
 // such material goes unculled until then (3 s after it is first drawn at most: shadows may be off), so that
 // happens on the first frames with shadows, not the first time the car nears a house mid-race.
@@ -1395,22 +844,12 @@ function warmShadow(mesh){
  let first=0;const done=()=>{mesh.frustumCulled=true;mesh.onAfterShadow=THREE.Object3D.prototype.onAfterShadow;mesh.onBeforeRender=THREE.Object3D.prototype.onBeforeRender;};
  mesh.frustumCulled=false;mesh.onAfterShadow=done;mesh.onBeforeRender=()=>{const now=performance.now();if(!first)first=now;else if(now-first>3000)done();};
 }
-function chunked(name,geometry,material,items,compose,{size=380,shadows=true,depth=null}={}){
- const root=new THREE.Group(),groups=new Map(),matrix=new THREE.Matrix4(),color=new THREE.Color();root.name=name;
- for(const item of items){const key=Math.floor(item.x/size)+':'+Math.floor(item.y/size);if(!groups.has(key))groups.set(key,[]);groups.get(key).push(item);}
- for(const list of groups.values()){
-  const mesh=new THREE.InstancedMesh(geometry,material,list.length);mesh.name=name+'_bloco';
-  list.forEach((item,i)=>{compose(item,matrix,color);mesh.setMatrixAt(i,matrix);mesh.setColorAt(i,color);item.instance={mesh,index:i};});
-  mesh.computeBoundingSphere();mesh.castShadow=shadows;mesh.receiveShadow=true;if(depth){mesh.customDepthMaterial=depth;if(shadows)warmShadow(mesh);}root.add(mesh);
- }
- return root;
-}
 // Linear-space foliage albedo: real canopies reflect little light.
 const TREE_GREENS=[[.085,.15,.04],[.065,.125,.035],[.11,.17,.05],[.06,.1,.045],[.13,.16,.06],[.075,.14,.06]];
-// How far a crown reaches from its trunk at worst, in tree widths: the lumps' ~.55 (tall ~.27) stretched by
-// TREE_SHAPE's lobes and spread (x1.4) plus its lean. Placement narrows a crown near a road, garage or stand,
-// by up to 30%, so the shaped crown keeps its clearance; tighter than that the tree is left out.
-const CROWN_REACH={round:.85,tall:.45};
+// How far a crown reaches from its trunk at worst, in tree widths: the model's (tree-models.js CROWN_LIMIT) with the
+// tree's own stretch, its lean and the wind (tree-field.js TREE_SWAY). Placement narrows a crown near a road, garage or
+// stand, by up to 30%, so it keeps its clearance; tighter than that the tree is left out.
+export const CROWN_REACH={round:.85,tall:.45};
 function fitCrown(tree,edge,clear,kind='round'){const room=(edge-clear)/CROWN_REACH[kind];if(room<tree.width*.7)return false;tree.width=Math.min(tree.width,room);return true;}
 // A city's street trees (user, 10-16: "árvores no meio da rua" by the Parque da Luz): a trunk on the sidewalk at the kerb
 // under a 10-12 m crown hung low over half the street. A crown reaches at worst STREET_OVERHANG m over a street's roadway
@@ -1432,30 +871,25 @@ function cityRoad(city,x,y){
  for(const r of [5,8,11,14]){if(r-edge>=best)break;for(let k=0;k<16;k++){const a=k*Math.PI/8,q=city.distance('road',x+r*Math.cos(a),y+r*Math.sin(a));if(q<edge)best=Math.min(best,r+q);}}
  return best;
 }
-function composeTree(item,matrix,color){
- matrix.compose(new THREE.Vector3(item.x,item.z,-item.y),new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(0,1,0),item.turn),new THREE.Vector3(item.width,item.height,item.width));
- color.setRGB(...item.color);
-}
-// mobile: the untextured lumps show their albedo bare, so they get a darker, greyer palette.
 const muted=(c,s,k)=>{const l=.2126*c[0]+.7152*c[1]+.0722*c[2];return c.map(v=>(l+(v-l)*s)*k);};
-function treeGreen(a,b,dry=0,mobile=false){const c=TREE_GREENS[Math.floor(a*TREE_GREENS.length)],k=.85+b*.3,green=[c[0]*k+dry*.05,c[1]*k+dry*.01,c[2]*k];return mobile?muted(green,.72,.93):green;}
+function treeGreen(a,b,dry=0){const c=TREE_GREENS[Math.floor(a*TREE_GREENS.length)],k=.85+b*.3;return [c[0]*k+dry*.05,c[1]*k+dry*.01,c[2]*k];}
 // A flowering ipê (yellow or dusty pink, part of the São Paulo landscape), a little greyer than the paint would be.
-const ipeColor=(pink,mobile)=>pink?muted([.52,.16,.3],mobile?.34:.42,mobile?.78:.9):muted([.62,.44,.04],mobile?.68:.82,mobile?.8:.92);
-function treeColor(rand,dry=0,mobile=false){
+const ipeColor=pink=>pink?muted([.52,.16,.3],.42,.9):muted([.62,.44,.04],.82,.92);
+function treeColor(rand,dry=0){
  // The draws stay as they were (the trees' places follow from the same stream); a pick that once made an ipê is only
  // marked: plantIpes decides where the ipês flower.
  const pick=rand();
- if(pick<.022)return Object.assign(ipeColor(pick>=.012,mobile),{ipe:true});
- return treeGreen(rand(),rand(),dry,mobile);
+ if(pick<.022)return Object.assign(ipeColor(pick>=.012),{ipe:true});
+ return treeGreen(rand(),rand(),dry);
 }
 // Ipês flower in small groves, where a slow noise peaks (about 2-3 trees in a hundred), a little shorter than the wood
 // round them. A tall column or a shrub never wears the blossom: the lone mauve obelisk drew every eye.
-function plantIpes(trees,others,mobile){
+function plantIpes(trees,others){
  for(const t of trees){
-  if(valueNoise(t.x/60+11.3,t.y/60-4.1)>.78&&hash2(t.x*.37,t.y*.53)<.55){t.color=ipeColor(valueNoise(t.x/170-2.2,t.y/170+6.6)>.55,mobile);t.height*=.8;t.ipe=true;}
-  else if(t.color.ipe)t.color=treeGreen(hash2(t.x*.13,t.y*.29),hash2(t.y*.71,t.x*.11),0,mobile);
+  if(valueNoise(t.x/60+11.3,t.y/60-4.1)>.78&&hash2(t.x*.37,t.y*.53)<.55){t.color=ipeColor(valueNoise(t.x/170-2.2,t.y/170+6.6)>.55);t.height*=.8;t.ipe=true;}
+  else if(t.color.ipe)t.color=treeGreen(hash2(t.x*.13,t.y*.29),hash2(t.y*.71,t.x*.11));
  }
- for(const t of others)if(t.color.ipe)t.color=treeGreen(hash2(t.x*.13,t.y*.29),hash2(t.y*.71,t.x*.11),0,mobile);
+ for(const t of others)if(t.color.ipe)t.color=treeGreen(hash2(t.x*.13,t.y*.29),hash2(t.y*.71,t.x*.11));
 }
 
 // Circuits from open data pass cover (data.scenery.cover: a class per terrain cell) and
@@ -1464,11 +898,24 @@ function plantIpes(trees,others,mobile){
 // density: trees and houses per area against the standard build (the Gráficos tab's scenery level);
 // lod: how near a tree block shows its full crowns.
 // lean: the cheapest scenery (Básico): plain near lumps and no shrubs.
+// ground, farGround: the drawn ground's height at a point, on the terrain's grid and past it (far-terrain.js).
 // city: a real city's map (city-map.js): grass tufts only on its lawns and lots, never on its streets and sidewalks.
-export function createLandscape({data,field,ortho=null,cover=null,buildings=null,cityAngle=Math.PI/2,mobile=false,style='urban',density=1,lod=mobile?80:130,ground=null,lean=false,city=null}){
+// Houses set down on the aerial photograph's roofs one by one, on a lattice tighter than some of them are long: each keeps
+// clear of those already standing, a little smaller if it must be, or is not built (they stood through one another).
+function separate(items){
+ const G=16,grid=new Map(),kept=[],near=t=>{const out=[];for(let i=-1;i<2;i++)for(let j=-1;j<2;j++)out.push(...grid.get((Math.floor(t.x/G)+i)*8192+Math.floor(t.y/G)+j)??[]);return out;};
+ const apart=(a,b,k)=>{
+  const dx=b.x-a.x,dy=b.y-a.y;for(const [p,q] of [[a,b],[b,a]])for(const t of [p.turn,p.turn+Math.PI/2]){
+   const c=Math.cos(t),s=Math.sin(t),half=(o,m)=>{const u=Math.cos(o.turn)*c+Math.sin(o.turn)*s,v=-Math.sin(o.turn)*c+Math.cos(o.turn)*s;return m*(Math.abs(u)*o.w+Math.abs(v)*o.d)/2;};
+   if(Math.abs(dx*c+dy*s)>half(a,a===b?1:k)+half(b,1)+.25)return true;}
+  return false;};
+ for(const t of items){const others=near(t);let k=0;for(const m of [1,.86,.72])if(others.every(o=>apart(t,o,m))){k=m;break;}if(!k)continue;t.w*=k;t.d*=k;kept.push(t);const key=Math.floor(t.x/G)*8192+Math.floor(t.y/G);if(grid.has(key))grid.get(key).push(t);else grid.set(key,[t]);}
+ items.length=0;items.push(...kept);
+}
+export function createLandscape({data,field,ortho=null,cover=null,buildings=null,cityAngle=Math.PI/2,mobile=false,style='urban',density=1,lod=mobile?80:130,ground=null,farGround=null,lean=false,city=null}){
  const root=new THREE.Group();root.name='Paisagem';const spread=1/Math.sqrt(density);
  const rand=random(data.samples.length*7919+17),stats={trees:0,houses:0,water:0};
- const trees=[],tall=[],houses=[],flats=[],lajes=[],rounds=[];
+ const trees=[],tall=[],built=[];
  const {x0,y0,width,height}=field;
  let bodies=[],simpleWater=null,simplePatch=null,lakes=null,shore=null,waves=null,woodAt=null;terrainShore.shoreOn.value=0;terrainShore.shoreMap.value=null;
  // Lakes for the car: the surface over a point (null on land), the nearest lake from the
@@ -1498,7 +945,7 @@ export function createLandscape({data,field,ortho=null,cover=null,buildings=null
    if(i<0||cell<0||field.water[cell]||!dry(px,py,2.5))continue;const edge=field.edge[cell],cover=landCover(ortho,i);
    if(edge>9&&cover.tree>.45&&rand()<Math.pow(cover.tree,1.4)*.9){
     const h=(edge<25?6:7.5)+rand()*6.5,list=rand()<.22?tall:trees;
-    const tree={x:px,y:py,z:terrainHeight(data,px,py)-.3,height:list===tall?h*1.45:h,width:(list===tall?.75:.9)*h*(.8+rand()*.35),turn:rand()*Math.PI*2,color:treeColor(rand,0,mobile)};
+    const tree={x:px,y:py,z:terrainHeight(data,px,py)-.3,height:list===tall?h*1.45:h,width:(list===tall?.75:.9)*h*(.8+rand()*.35),turn:rand()*Math.PI*2,color:treeColor(rand)};
     // The crown (about half the width across, more once shaped: fitCrown) stays 2 m clear of roads, garages and stands.
     if(edge>tree.width/2+2&&fitCrown(tree,edge,2,list===tall?'tall':'round'))list.push(tree);
    }
@@ -1512,9 +959,10 @@ export function createLandscape({data,field,ortho=null,cover=null,buildings=null
    let xx=0,yy=0,xy=0;const cx=i%ow,cy=(i-cx)/ow;
    for(let v=-4;v<=4;v++)for(let u=-4;u<=4;u++){const a=(Math.min(ortho.h-2,Math.max(1,cy+v)))*ow+Math.min(ow-2,Math.max(1,cx+u)),gx=ortho.lum[a+1]-ortho.lum[a-1],gy=ortho.lum[a+ow]-ortho.lum[a-ow];xx+=gx*gx;yy+=gy*gy;xy+=gx*gy;}
    const turn=.5*Math.atan2(2*xy,xx-yy),tallBuilding=rand()<.04,floors=tallBuilding?3+Math.floor(rand()*5):rand()<.62?1:2;
-   const w=6+rand()*3.5,d=8+rand()*5,corner=[[-1,-1],[1,-1],[1,1],[-1,1]].map(([a,b])=>terrainHeight(data,px+a*w*.5,py+b*d*.5));
-   const item={x:px,y:py,z:Math.min(...corner)-.15,w,d,h:floors*3+.4+rand()*.6,turn:-turn,color:tallBuilding?[.42,.43,.44]:[.42+rand()*.16,.11+rand()*.06,.04+rand()*.03]};
-   if(!tallBuilding&&rand()<.4){item.color=[.47,.46,.44];lajes.push(item);}else (tallBuilding?flats:houses).push(item);
+   const w=6+rand()*3.5,d=8+rand()*5,h=floors*3+.4+rand()*.6;
+   // (The draws the houses' colours took are still taken: every tree and house after them keeps its place.)
+   if(!tallBuilding)for(let k=0;k<4;k++)rand();
+   built.push({x:px,y:py,w,d,h,turn:-turn,kind:tallBuilding?'predio':'casa'});
   }
  }else if(cover){
   // Woods and scrub where the land-cover grid (ESA WorldCover, OSM woods) says so.
@@ -1527,7 +975,7 @@ export function createLandscape({data,field,ortho=null,cover=null,buildings=null
    if(city){const surface=city.surface(px,py);if(surface!=='green'&&surface!=='lot')continue;}
    if(edge<=9||rand()>(kind==='1'?.72:.22))continue;
    const h=kind==='1'?(edge<25?7:8.5)+rand()*7:3+rand()*3.5,list=kind==='1'&&rand()<.2?tall:trees;
-   const tree={x:px,y:py,z:terrainHeight(data,px,py)-.3,height:list===tall?h*1.4:h,width:(list===tall?.75:.95)*h*(.8+rand()*.35),turn:rand()*Math.PI*2,color:treeColor(rand,kind==='2'?.7:0,mobile)};
+   const tree={x:px,y:py,z:terrainHeight(data,px,py)-.3,height:list===tall?h*1.4:h,width:(list===tall?.75:.95)*h*(.8+rand()*.35),turn:rand()*Math.PI*2,color:treeColor(rand,kind==='2'?.7:0)};
    const shape=list===tall?'tall':'round';
    if(edge>tree.width/2+2&&fitCrown(tree,edge,2,shape)&&fitStreet(tree,city?cityRoad(city,px,py):Infinity,shape))list.push(tree);
   }
@@ -1536,7 +984,7 @@ export function createLandscape({data,field,ortho=null,cover=null,buildings=null
   for(const [px,py,road] of data.scenery?.trees?.items??[]){
    const cell=field.cell(px,py);if(cell<0)continue;const edge=field.edge[cell];if(edge<=6)continue;
    const h=6+rand()*6,list=rand()<.2?tall:trees;
-   const tree={x:px,y:py,z:terrainHeight(data,px,py)-.3,height:list===tall?h*1.35:h,width:(list===tall?.8:1)*h*(.8+rand()*.35),turn:rand()*Math.PI*2,color:treeColor(rand,0,mobile)};
+   const tree={x:px,y:py,z:terrainHeight(data,px,py)-.3,height:list===tall?h*1.35:h,width:(list===tall?.8:1)*h*(.8+rand()*.35),turn:rand()*Math.PI*2,color:treeColor(rand)};
    const shape=list===tall?'tall':'round';
    if(edge>tree.width/2+1.5&&fitCrown(tree,edge,1.5,shape)&&fitStreet(tree,road??(city?cityRoad(city,px,py):Infinity),shape))list.push(tree);
   }
@@ -1544,12 +992,10 @@ export function createLandscape({data,field,ortho=null,cover=null,buildings=null
   // cadastre (the DF's) also apartment blocks ('predio') and round ones ('redondo', a drum).
   const cols=Object.fromEntries((buildings?.columns??[]).map((k,i)=>[k,i]));
   for(const b of buildings?.items??[]){
-   const x=b[cols.x],y=b[cols.y],w=b[cols.w],d=b[cols.d],turn=b[cols.heading],h=b[cols.h],kind=b[cols.kind],shed=kind==='galpao',c=Math.cos(turn),sn=Math.sin(turn);
-   const corner=[[-1,-1],[1,-1],[1,1],[-1,1]].map(([a,e])=>terrainHeight(data,x+c*a*w/2-sn*e*d/2,y+sn*a*w/2+c*e*d/2));
-   const item={x,y,z:Math.min(...corner)-.15,w,d,h,turn,color:shed?[.5+rand()*.12,.52+rand()*.1,.53+rand()*.1]:[.42+rand()*.16,.11+rand()*.06,.04+rand()*.03]};
-   if(kind==='redondo'){item.color=[.86,.86,.84];rounds.push(item);}
-   else if(kind==='predio'){item.color=[.56+rand()*.1,.55+rand()*.08,.5+rand()*.06];flats.push(item);}
-   else if(shed)flats.push(item);else if(rand()<.35){item.color=[.47,.46,.44];lajes.push(item);}else houses.push(item);
+   const x=b[cols.x],y=b[cols.y],w=b[cols.w],d=b[cols.d],turn=b[cols.heading],h=b[cols.h],kind=b[cols.kind];
+   // (the draws their colours took: what comes after keeps its place)
+   for(let k=kind==='redondo'||kind==='galpao'?3:kind==='predio'?6:4;k>0;k--)rand();
+   built.push({x,y,w,d,h,turn,kind});
   }
  }else if(style==='cerrado'){
   // Sparse, low cerrado trees away from the oval and the service area.
@@ -1557,7 +1003,7 @@ export function createLandscape({data,field,ortho=null,cover=null,buildings=null
   for(let y=y0+spacing/2;y<y0+height;y+=spacing)for(let x=x0+spacing/2;x<x0+width;x+=spacing){
    const px=x+(rand()-.5)*spacing,py=y+(rand()-.5)*spacing,cell=field.cell(px,py);if(cell<0||field.edge[cell]<55||field.inside[cell]&&field.edge[cell]<70)continue;
    if(rand()>.18+.5*smooth(.55,.8,Math.sin(px*.013)*Math.cos(py*.011)*.5+.5))continue;
-   const h=3.2+rand()*4.2;trees.push({x:px,y:py,z:terrainHeight(data,px,py)-.2,height:h,width:h*(1+rand()*.4),turn:rand()*Math.PI*2,color:treeColor(rand,.8,mobile)});
+   const h=3.2+rand()*4.2;trees.push({x:px,y:py,z:terrainHeight(data,px,py)-.2,height:h,width:h*(1+rand()*.4),turn:rand()*Math.PI*2,color:treeColor(rand,.8)});
   }
  }
  // Forest edges: a woody understorey of shrubs and young crowns low on the open side of the edge
@@ -1573,87 +1019,25 @@ export function createLandscape({data,field,ortho=null,cover=null,buildings=null
    if(open===null||openings>3||r()>(mobile?.22:.42))continue;
    for(let n=r()<.2?2:1;n>0;n--){
     const a=open+(r()-.5)*1.3,d=1.5+r()*4.5,px=t.x+Math.cos(a)*d,py=t.y+Math.sin(a)*d,cell=field.cell(px,py);
-    const h=1.5+r()*2.4,item={x:px,y:py,z:terrainHeight(data,px,py)-h*(.18+r()*.2),height:h,width:h*(1.3+r()*.8),turn:r()*Math.PI*2,color:treeColor(r,.15*r(),mobile),kind:'round',shrub:true};
+    const h=1.5+r()*2.4,item={x:px,y:py,z:terrainHeight(data,px,py)-h*(.18+r()*.2),height:h,width:h*(1.3+r()*.8),turn:r()*Math.PI*2,color:treeColor(r,.15*r()),kind:'round',shrub:true};
     if(cell<0||field.water[cell]||field.edge[cell]<=9||field.edge[cell]<=item.width/2+2||!dry(px,py,1.5)||!fitCrown(item,field.edge[cell],2))continue;
     shrubs.push(item);
    }
   }
  }
- stats.shrubs=shrubs.length;plantIpes(trees,[...tall,...shrubs],mobile);stats.ipes=trees.filter(t=>t.ipe).length;
- // Trees are chunked in blocks (200 m on the light builds; 400 m on the full ones, whose computers have the video card
- // for the extra crowns and whose processor felt the 300 draws of the smaller blocks); each block shows its near or its
- // distant crowns, picked every frame. The distant crowns are one mesh per block. Near, on the full builds, every kind has three
- // crown forms and each tree wears the one its position picks: one mesh per form in the block (two
- // more draws only in the near blocks, and no vertex work for crowns a tree does not wear).
- const seeds={round:[11,37,59],tall:[23,71,97]},forms=mobile?1:3;
- const treeMaterial=sceneryMaterial('tree',{foliage:!mobile,plain:lean}),treeShadow=treeDepthMaterial();
- const lodBlocks=[],geometries=[],matrix=new THREE.Matrix4(),color=new THREE.Color(),treeBlock=mobile?200:400,kinds={};
- // A kind's meshes (its group, distant and near crowns) and its blocks by cell, made when its first trees come (plant()
- // may bring a kind the land cover had none of).
- const kindOf=(kind,name)=>{
-  if(kinds[kind])return kinds[kind];
-  const far=mobile?treeGeometry(kind,seeds[kind][0],0):foliageTreeGeometry(kind,seeds[kind][0],0);
-  const near=seeds[kind].slice(0,forms).map((seed,form)=>mobile?treeGeometry(kind,seed,1,lean):foliageTreeGeometry(kind,seed,1,form));geometries.push(far,...near);
-  const group=new THREE.Group();group.name=name;root.add(group);
-  return kinds[kind]={name,far,near,group,blocks:new Map()};
- };
- const instanced=(K,geometry,items,slot)=>{
-  const mesh=new THREE.InstancedMesh(geometry,treeMaterial,items.length);mesh.name=K.name+'_bloco';mesh.customDepthMaterial=treeShadow;mesh.castShadow=mesh.receiveShadow=true;
-  items.forEach((item,i)=>{composeTree(item,matrix,color);mesh.setMatrixAt(i,matrix);mesh.setColorAt(i,color);item[slot]={mesh,index:i};});
-  mesh.computeBoundingSphere();K.group.add(mesh);return mesh;
- };
- // A block's meshes from its trees (again, with the trees planted later in the same cell: no extra draws for them).
- const buildBlock=block=>{
-  const K=block.kind;
-  if(block.lod){for(const mesh of [block.lod.far,...block.lod.near]){K.group.remove(mesh);mesh.dispose();}lodBlocks.splice(lodBlocks.indexOf(block.lod),1);}
-  const items=block.items.filter(item=>!item.removed),distant=instanced(K,K.far,items,'instance');
-  const close=K.near.map((g,form)=>items.filter(item=>item.form===form)).map((own,form)=>own.length?instanced(K,K.near[form],own,'nearInstance'):null).filter(Boolean);
-  for(const mesh of close)mesh.visible=false;
-  block.lod={block,far:distant,near:close,center:distant.boundingSphere.center.clone(),radius:distant.boundingSphere.radius,close:false};lodBlocks.push(block.lod);
- };
- // The trees of a list into their kind's blocks; returns the blocks they went into.
- const place=(list,kind,name)=>{
-  const K=kindOf(kind,name),touched=new Set();
-  for(const item of list){item.kind=kind;item.form=Math.floor(hash2(item.x*.731,item.y*.917)*forms);const key=Math.floor(item.x/treeBlock)+':'+Math.floor(item.y/treeBlock);
-   if(!K.blocks.has(key))K.blocks.set(key,{kind:K,items:[],lod:null});const block=K.blocks.get(key);block.items.push(item);touched.add(block);}
-  return touched;
- };
- for(const [list,kind,name] of [[[...trees,...shrubs],'round','Arvores'],[tall,'tall','Arvores_altas']]){
-  if(!list.length)continue;
-  for(const block of place(list,kind,name))buildBlock(block);
- }
- // Far off, a kind's distant crowns of three by three blocks go in one draw (a super block: the same trees, crowns,
- // colours and order as the blocks' own distant meshes, a copy of their instances), shown while all nine are distant;
- // nearer, each block shows its own near or distant crowns as before. Over a wide view (Pampulha's lake: the far shore's
- // woods) the blocks' distant crowns were a hundred draws or more each frame. A super block stays SUPER_GAP metres clear of
- // the camera: never in the sun's shadow box nor in the reflection probe's faces (400 m deep, 700 m to their corners),
- // whose few draws there keep the blocks' smaller meshes.
- const supers=new Map(),SUPER_GAP=700;
- const buildSupers=()=>{
-  for(const sup of supers.values()){sup.kind.group.remove(sup.mesh);sup.mesh.dispose();for(const block of sup.blocks){block.super=null;for(const item of block.items)item.superInstance=null;if(block.lod)block.lod.far.visible=!block.lod.close;}}supers.clear();
-  for(const K of Object.values(kinds))for(const [key,block] of K.blocks){
-   const [i,j]=key.split(':').map(Number),skey=K.name+':'+Math.floor(i/3)+':'+Math.floor(j/3);
-   if(!supers.has(skey))supers.set(skey,{kind:K,blocks:[],mesh:null,active:false});supers.get(skey).blocks.push(block);
-  }
-  for(const [skey,sup] of supers){
-   const items=sup.blocks.flatMap(block=>block.items.filter(item=>!item.removed));
-   if(sup.blocks.length<2||!items.length){supers.delete(skey);continue;}
-   sup.mesh=instanced(sup.kind,sup.kind.far,items,'superInstance');sup.mesh.visible=false;for(const block of sup.blocks)block.super=sup;
-   const p=new THREE.Vector3();sup.box=new THREE.Box3();for(const item of items)sup.box.expandByPoint(p.set(item.x,item.z,-item.y));sup.box.expandByScalar(25);
-  }
- };
- buildSupers();
- const lodDistance=lod;
- const houseMaterial=sceneryMaterial('house'),composeHouse=(item,matrix,color)=>{matrix.compose(new THREE.Vector3(item.x,item.z,-item.y),new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(0,1,0),item.turn),new THREE.Vector3(item.w,item.h,item.d));color.setRGB(...item.color);};
- const houseShadow=houses.length||lajes.length?houseDepthMaterial():null;
- if(houses.length)root.add(chunked('Casas',houseGeometry(false),houseMaterial,houses,composeHouse,{size:450,depth:houseShadow}));
- if(flats.length)root.add(chunked('Predios',houseGeometry(true),houseMaterial,flats,composeHouse,{size:900}));
- if(lajes.length)root.add(chunked('Casas_laje',houseGeometry('laje'),houseMaterial,lajes,composeHouse,{size:450,depth:houseShadow}));
- if(rounds.length)root.add(chunked('Predios_redondos',houseGeometry('round'),houseMaterial,rounds,composeHouse,{size:900}));
+ stats.shrubs=shrubs.length;plantIpes(trees,[...tall,...shrubs]);stats.ipes=trees.filter(t=>t.ipe).length;
+ // The trees themselves (tree-field.js): built round the camera, pictures of themselves beyond and in the shadows and
+ // mirrors, however many there are.
+ const forest=createTreeField({quality:treeQuality({lean,mobile,lod}),noise:valueNoise,palms:city?.3:.07,warm:warmShadow});root.add(forest.root);
+ for(const t of trees)t.kind='round';for(const t of tall)t.kind='tall';forest.add([...trees,...tall,...shrubs]);stats.forest=forest.stats;
+ // The buildings (town-buildings.js), on the ground as it is drawn; the horizon's join them.
+ const town=new Town({level:lean?'basico':mobile?'leve':lod>=200?'denso':'completo',lap:data.samples,murals:!!data.scenery?.minhocao}),standsOn=ground??((x,y)=>terrainHeight(data,x,y));
+ if(ortho)separate(built);town.add(built,{ground:standsOn});
  // A circuit far out in the countryside (data.meta.horizon 'rural': Chapecó, 20 km from town) sees
  // farmland and the odd farmhouse to the horizon, not the city's rooftops and towers.
  const rural=data.meta?.horizon==='rural';
- const horizon=createHorizon(data,field,rand,{mobile,urban:style!=='cerrado'&&!rural,rural,cityAngle});root.add(horizon.root);
+ const horizon=createHorizon(data,field,rand,{mobile,urban:style!=='cerrado'&&!rural,rural,cityAngle,forest,trees:lean?500:mobile?1500:Math.round(4200*Math.min(1.5,density)),reach:lean?1100:mobile?1500:1900,town,ground:standsOn,farGround});root.add(horizon.root);
+ town.build(warmShadow);root.add(town.root);stats.town=town.stats;
  // Only short grass belongs on maintained verges; aerial paved/built areas, painted run-offs and
  // the lakes stay bare. Use the fitted visible ground supplied by the circuit. A tuft spreads its
  // blades about a metre, so painted run-off a metre and a half away keeps it off too.
@@ -1668,45 +1052,52 @@ export function createLandscape({data,field,ortho=null,cover=null,buildings=null
   if(cover){const i=Math.floor((x-cover.x0)/cover.step+.5),j=Math.floor((y-cover.y0)/cover.step+.5);return i>=0&&j>=0&&i<cover.nx&&j<cover.ny&&!['4','5','6'].includes(cover.classes[j*cover.nx+i]);}
   return true;
  };
- const verge=mobile?null:createVergeVegetation({data,field,ground:ground??((x,y)=>terrainHeight(data,x,y)),vegetated,dry,density,lod,time:shared.time});
+ // The verges' own grass, 3D round the camera (verge-vegetation.js), in the colours the ground drew itself with (field.look).
+ // (On a cover map of 10 m cells the track counts itself, and its verge, as built-up: grass grows there, as the ground
+ // draws it, terrainMaterial LAND_STREET.)
+ const besideTrack=(x,y)=>{if(!cover||city||data.meta?.street)return false;const cell=field.cell(x,y);if(cell<0||field.edge[cell]>10)return false;const i=Math.floor((x-cover.x0)/cover.step+.5),j=Math.floor((y-cover.y0)/cover.step+.5);return ['4','5'].includes(cover.classes[j*cover.nx+i]);};
+ const grown=(x,y)=>vegetated(x,y)||besideTrack(x,y)?city&&city.surface(x,y)==='green'?2:1:0,look=field.look,box=data.terrain,spanX=(box.nx-1)*box.step,spanY=(box.ny-1)*box.step;
+ const verge=mobile||!look||!grassAtlas?null:createVergeVegetation({data,field,ground:ground??((x,y)=>terrainHeight(data,x,y)),vegetated:grown,dry,level:lod>=200?'denso':'completo',tone:look.tone,
+  photo:look.photo,photoUv:ortho?.uv??[1/spanX,-box.x0/spanX,-1/spanY,-box.y0/spanY],atlas:grassAtlas,time:shared.time});
  if(verge)root.add(verge.root);stats.grassTufts=verge?.count??0;
- Object.assign(stats,{trees:trees.length+tall.length,houses:houses.length+flats.length+lajes.length+rounds.length+horizon.buildings,chunks:0});root.traverse(o=>{if(o.isInstancedMesh)stats.chunks++;});
+ Object.assign(stats,{trees:trees.length+tall.length,houses:built.length+horizon.buildings,chunks:0});root.traverse(o=>{if(o.isInstancedMesh)stats.chunks++;});
  let realistic=false;
- return {root,stats,dispose(){for(const g of geometries)g.dispose();treeShadow.dispose();verge?.dispose();lakes?.dispose();shore?.texture.dispose();waves?.dispose();simplePatch?.geometry.dispose();simplePatch?.material.dispose();},update(dt,camera){
-  shared.time.value+=dt;lakes?.update();
+ return {root,stats,town,dispose(){forest.dispose();town.dispose();verge?.dispose();lakes?.dispose();shore?.texture.dispose();waves?.dispose();simplePatch?.geometry.dispose();simplePatch?.material.dispose();},update(dt,camera,cars=null){
+  shared.time.value+=dt;forest.update(shared.time.value);lakes?.update();
   if(waves){waves.sync();const patch=realistic?lakes?.patch:simplePatch;if(simplePatch)simplePatch.visible=false;if(lakes)lakes.patch.visible=false;if(patch&&waves.active){patch.visible=true;waves.placePatch(patch);}}
   if(!camera)return;
-  verge?.update(camera);
-  for(const lod of lodBlocks){const close=camera.position.distanceTo(lod.center)-lod.radius<lodDistance;if(lod.close===close)continue;lod.close=close;lod.far.visible=!close&&!lod.block.super?.active;for(const mesh of lod.near)mesh.visible=close;}
-  for(const sup of supers.values()){const active=sup.blocks.every(block=>!block.lod.close)&&sup.box.distanceToPoint(camera.position)>SUPER_GAP;if(sup.active===active)continue;sup.active=active;sup.mesh.visible=active;for(const block of sup.blocks)block.lod.far.visible=!block.lod.close&&!active;}
+  verge?.update(camera,cars);
  },
+ // The camera is where this frame draws from: the trees near it are the built ones (main.js, before the first pass).
+ look(camera){forest.look(camera);town.update(camera);},
  // Cars passing the verge grass push it (speed-particles.js wakeCars); none on the light builds.
  setCars(cars){verge?.setCars(cars);},
  // Trees give way to later trackside structures (marshal posts, TV towers): points {x,y,r} in track metres.
  clearAround(points){
   verge?.clearAround(points);
-  let removed=0;const zero=new THREE.Matrix4().makeScale(0,0,0),changed=new Set();
+  let removed=0;const zero=new THREE.Matrix4().makeScale(0,0,0);
   for(const item of [...trees,...tall,...shrubs]){
    if(item.removed||!item.instance||!points.some(q=>Math.hypot(item.x-q.x,item.y-q.y)<q.r+item.width*.45))continue;
-   item.removed=true;for(const {mesh,index} of [item.instance,item.nearInstance,item.superInstance].filter(Boolean)){mesh.setMatrixAt(index,zero);changed.add(mesh);}removed++;
+   item.removed=true;item.instance.mesh.setMatrixAt(item.instance.index,zero);removed++;
   }
-  for(const mesh of changed){mesh.instanceMatrix.needsUpdate=true;mesh.computeBoundingSphere();}
   stats.cleared=(stats.cleared??0)+removed;return removed;
  },
  // Standing trees, for their trunks (tree-contact.js): position, size, kind, colour and instance.
  trunks:()=>[...trees,...tall].filter(t=>!t.removed&&t.instance),
  // Trees a circuit's own scenery brings (an extra's trees: pampulha-parques.js, the Parque Ecológico's woods), planted as
- // the land cover's are: the same crowns, near and distant, the same colours (ipês in their groves), in the same blocks.
- // items: {x, y, z (trunk foot), height, width, turn, tall}. Before the trunks are read (main.js: TreeField).
+ // the land cover's are: the same kinds, the same colours (ipês in their groves).
+ // items: {x, y, z (trunk foot), height, width, turn, tall}. Before the trunks are read (main.js: TreeField). One with a
+ // species (tree-models.js) is that tree and nothing else: whoever plants it answers for its trunk and its clearings.
  plant(items){
+  const chosen=items.filter(i=>i.species);items=items.filter(i=>!i.species);
+  if(chosen.length){const dice=random(chosen.length*7919+3);for(const t of chosen){t.kind=SPECIES[t.species].kind;t.turn??=dice()*Math.PI*2;t.color=treeColor(dice,t.dry??.12*dice());}forest.add(chosen);stats.chosenTrees=(stats.chosenTrees??0)+chosen.length;}
+  if(!items.length)return 0;
   const rand=random(items.length*104729+7),round=[],high=[];
-  for(const item of items){const tree={x:item.x,y:item.y,z:item.z,height:item.height,width:item.width,turn:item.turn??rand()*Math.PI*2,color:treeColor(rand,item.dry??0,mobile)};(item.tall?high:round).push(tree);}
-  plantIpes(round,high,mobile);trees.push(...round);tall.push(...high);
-  const touched=[...place(round,'round','Arvores'),...place(high,'tall','Arvores_altas')];
-  for(const block of touched)buildBlock(block);
-  buildSupers();
+  for(const item of items){const tree={x:item.x,y:item.y,z:item.z,height:item.height,width:item.width,turn:item.turn??rand()*Math.PI*2,color:treeColor(rand,item.dry??0)};(item.tall?high:round).push(tree);}
+  plantIpes(round,high);trees.push(...round);tall.push(...high);
+  for(const t of round)t.kind='round';for(const t of high)t.kind='tall';const touched=forest.add([...round,...high]);
   stats.trees+=items.length;stats.planted=(stats.planted??0)+items.length;stats.ipes=trees.filter(t=>t.ipe).length;stats.chunks=0;root.traverse(o=>{if(o.isInstancedMesh)stats.chunks++;});
-  return touched.length;
+  return touched;
  },
  // The physics ground was dug when the lakes were found; the visible terrain grid gets the same basin.
  digLakeBeds:heights=>shore?digLakeBeds(data.terrain,heights,shore):0,
@@ -1748,9 +1139,17 @@ function tvTower(h){
  return g;
 }
 
+// A real city's own relief past the grid, from the ground height each building of its skyline was measured at: the height
+// about (x, y) and how sure it is (0: no building near), so the made-up hills give way to it (São Paulo's stood on them up
+// to 90 m off their own street).
+function cityRelief(items,cols){
+ const G=120,bins=new Map();for(const b of items){const k=Math.floor(b[cols.x]/G)*8192+Math.floor(b[cols.y]/G),q=bins.get(k);if(q){q[0]+=b[cols.z];q[1]++;}else bins.set(k,[b[cols.z],1]);}
+ return (x,y)=>{const u=x/G-.5,v=y/G-.5,i=Math.round(u),j=Math.round(v);let sum=0,w=0;for(let a=-3;a<=3;a++)for(let b=-3;b<=3;b++){const q=bins.get((i+a)*8192+j+b);if(!q)continue;const k=Math.exp(-((i+a-u)**2+(j+b-v)**2)/2.4)*Math.min(4,q[1]);sum+=q[0]/q[1]*k;w+=k;}return w>.02?{z:sum/w,sure:smooth(.02,1.2,w)}:null;};
+}
 // Ground continues past the surveyed terrain, rising into hazy hills and a
 // distant skyline so the world never ends at the edge of the LiDAR grid.
-function createHorizon(data,field,rand,{mobile,urban,rural=false,cityAngle=Math.PI/2}){
+// trees: how many stand out there, as far as reach metres past the terrain's edge.
+export function createHorizon(data,field,rand,{mobile,urban,rural=false,cityAngle=Math.PI/2,forest=null,trees=0,reach=1900,town=null,ground:onGrid=null,farGround=null}){
  const t=data.terrain,root=new THREE.Group();root.name='Horizonte';
  // Over a plateau's rim the real valley is the horizon (far-terrain.js): no rings of made-up hills.
  if(data.meta?.horizon==='chapada')return {root,buildings:0};
@@ -1762,15 +1161,18 @@ function createHorizon(data,field,rand,{mobile,urban,rural=false,cityAngle=Math.
  for(let j=0;j<t.ny-1;j++)border.push([x1,t.y0+j*t.step,1,0]);
  for(let i=t.nx-1;i>0;i--)border.push([t.x0+i*t.step,y1,0,1]);
  for(let j=t.ny-1;j>0;j--)border.push([t.x0,t.y0+j*t.step,-1,0]);
- const rings=[0,25,90,260,620,1300,2600,5200],positions=[],colors=[],indices=[],base=t.z.reduce((s,z)=>s+z,0)/t.z.length;
+ const skyline=data.scenery?.skyline,cols=skyline?Object.fromEntries(skyline.columns.map((k,i)=>[k,i])):null,relief=!realFar&&cols?.z!==undefined?cityRelief(skyline.items,cols):null;
+ const rings=relief?[0,25,90,180,320,480,680,920,1300,2600,5200]:[0,25,90,260,620,1300,2600,5200],positions=[],colors=[],indices=[],base=t.z.reduce((s,z)=>s+z,0)/t.z.length;
  const hill=(x,y)=>{let s=0,a=1,f=.0011;for(let o=0;o<4;o++){s+=a*(Math.sin(x*f+o*1.7)*Math.cos(y*f*1.13+o*.9));a*=.5;f*=2.1;}return s;};
  border.forEach(([bx,by,nx,ny])=>{
   // Radial direction blends the edge normal into the centre direction to round the corners.
   const rx=bx-cx,ry=by-cy,rl=Math.hypot(rx,ry),dx=nx*.4+rx/rl*.6,dy=ny*.4+ry/rl*.6,dl=Math.hypot(dx,dy),edgeZ=terrainHeight(data,bx,by);
   for(const [k,dist] of rings.entries()){
-   const x=bx+dx/dl*dist,y=by+dy/dl*dist,f=smooth(0,1400,dist),z=k===0?edgeZ-.05:edgeZ*(1-f)+(base+22+hill(x,y)*38+dist*.012)*f;
-   positions.push(x,z,-y);const g=.75+.25*Math.sin(x*.01)*Math.cos(y*.013);
-   const c=urban?[.21*g,.2*g,.17*g]:rural?[.17*g,.21*g,.11*g]:[.2*g,.2*g,.1*g];colors.push(...c);
+   const x=bx+dx/dl*dist,y=by+dy/dl*dist,f=smooth(0,1400,dist),hills=edgeZ*(1-f)+(base+22+hill(x,y)*38+dist*.012)*f,known=relief&&k?relief(x,y):null,z=k===0?edgeZ-.05:known?hills+(edgeZ+(known.z-edgeZ)*smooth(0,220,dist)-hills)*known.sure:hills;
+   positions.push(x,z,-y);
+   // (Out of town the land is fields: pastures greener and drier, a few hundred metres across, in patches close by.)
+   const dry=urban?0:smooth(.38,.66,valueNoise(x/310+3.3,y/310-7.7)*.65+valueNoise(x/70-1.1,y/70+5.2)*.35)-.35,g=(.75+.25*Math.sin(x*.01)*Math.cos(y*.013))*(urban?1:.86+.28*valueNoise(x/38+9.1,y/38-2.6));
+   const c=urban?[.21*g,.2*g,.17*g]:rural?[(.17+.06*dry)*g,(.21-.01*dry)*g,(.11-.01*dry)*g]:[(.2+.05*dry)*g,(.2-.01*dry)*g,.1*g];colors.push(...c);
   }
  });
  const R=rings.length,N=border.length;
@@ -1778,205 +1180,114 @@ function createHorizon(data,field,rand,{mobile,urban,rural=false,cityAngle=Math.
  const geometry=new THREE.BufferGeometry();geometry.setAttribute('position',new THREE.Float32BufferAttribute(positions,3));geometry.setAttribute('color',new THREE.Float32BufferAttribute(colors,3));geometry.setIndex(indices);geometry.computeVertexNormals();
  const ground=new THREE.Mesh(geometry,new THREE.MeshStandardMaterial({name:'Horizonte_solo',vertexColors:true,roughness:1}));ground.name='Horizonte_solo';ground.receiveShadow=false;if(!realFar)root.add(ground);
  let buildings=0;
- // The horizon ground's height at (x, y), as the rings are built: from the nearest edge point outwards.
- const groundAt=(x,y)=>{let best=Infinity,b=border[0];for(let i=0;i<N;i+=2){const q=border[i],d=(q[0]-x)**2+(q[1]-y)**2;if(d<best){best=d;b=q;}}
-  const dist=Math.sqrt(best),f=smooth(0,1400,dist);return terrainHeight(data,b[0],b[1])*(1-f)+(base+22+hill(x,y)*38+dist*.012)*f;};
- const skyline=data.scenery?.skyline;
+ // Places on the ring mesh itself, the ground that is drawn: e, how far round the border (its points, and fractions of the
+ // way between two), and dist, metres out. Between two rings far apart the hills' formula is metres off its flat triangles.
+ const band=dist=>{let k=0;while(k<R-2&&dist>rings[k+1])k++;return [k,(dist-rings[k])/(rings[k+1]-rings[k])];};
+ const spot=(e,dist)=>{const [k,u]=band(dist),i=Math.floor(e),s=e-i,a=i*R+k,b=(i+1)%N*R+k,[o,p,q,v,w]=s+u<=1?[a,a+1,b,u,s]:[b+1,b,a+1,1-u,1-s];return [0,1,2].map(c=>positions[o*3+c]+(positions[p*3+c]-positions[o*3+c])*v+(positions[q*3+c]-positions[o*3+c])*w);};
+ // The drawn ground's height at (x, y): the grid's, the far relief's, or the ring mesh's own triangles, found from the
+ // border point whose ray outwards passes nearest (near: where the last one was; a building's corners are a step apart).
+ const inGrid=(x,y)=>x>=t.x0&&x<=x1&&y>=t.y0&&y<=y1,ray=i=>{const a=i*R*3,b=a+(R-1)*3,dx=positions[b]-positions[a],dy=positions[a+2]-positions[b+2],l=Math.hypot(dx,dy);return [positions[a],-positions[a+2],dx/l,dy/l];},rays=border.map((_,i)=>ray(i));
+ const aside=(i,x,y)=>{const [a,b,dx,dy]=rays[i];return dx*(y-b)-dy*(x-a);},ahead=(i,x,y)=>{const [a,b,dx,dy]=rays[i];return (x-a)*dx+(y-b)*dy;};
+ const between=(i,x,y)=>{const j=(i+1)%N;return ahead(i,x,y)>-t.step&&aside(i,x,y)*aside(j,x,y)<=0&&ahead(j,x,y)>-t.step;};
+ let last=0;const onRings=(x,y)=>{
+  let at=-1;for(let k=0;k<14&&at<0;k++)for(const i of [(last+k)%N,(last-k+N)%N])if(between(i,x,y)){at=i;break;}
+  if(at<0){let best=Infinity;for(let i=0;i<N;i++)if(between(i,x,y)){const d=ahead(i,x,y);if(d<best){best=d;at=i;}}}
+  if(at<0)return null;last=at;const j=(at+1)%N,P=v=>[positions[v*3],-positions[v*3+2],positions[v*3+1]];let out=null,least=.02;
+  for(let k=0;k<R-1;k++)for(const [u,v,w] of [[at*R+k,at*R+k+1,j*R+k],[j*R+k,at*R+k+1,j*R+k+1]]){const A=P(u),B=P(v),C=P(w),q=(B[0]-A[0])*(C[1]-A[1])-(C[0]-A[0])*(B[1]-A[1]);if(Math.abs(q)<1e-9)continue;
+   const b=((x-A[0])*(C[1]-A[1])-(C[0]-A[0])*(y-A[1]))/q,c=((B[0]-A[0])*(y-A[1])-(x-A[0])*(B[1]-A[1]))/q,outside=Math.max(0,-b,-c,b+c-1);if(outside<least){least=outside;out=A[2]+(B[2]-A[2])*b+(C[2]-A[2])*c;if(!outside)return out;}}
+  return out;
+ };
+ // A city past the grid asks for half a million heights: the rings' triangles laid once over a 6 m grid as far as the town
+ // reaches, up to 3 km (null where a corner of its cell has none: next to the border, and beyond it, the triangles themselves).
+ const RASTER=6,town4=[1300,1300,1300,1300];if(skyline)for(const b of skyline.items){const x=b[cols.x],y=b[cols.y];[t.x0-x,t.y0-y,x-x1,y-y1].forEach((d,k)=>{if(d+80>town4[k])town4[k]=Math.min(3000,d+80);});}
+ const far0=Math.floor((t.x0-town4[0])/RASTER),far1=Math.floor((t.y0-town4[1])/RASTER),farX=Math.ceil((x1+town4[2])/RASTER)-far0+1,farY=Math.ceil((y1+town4[3])/RASTER)-far1+1;let raster=null;
+ const lay=()=>{
+  raster=new Float32Array(farX*farY).fill(NaN);
+  for(let q=0;q<indices.length;q+=3){
+   const [a,b,c]=[0,1,2].map(k=>indices[q+k]*3),ax=positions[a]/RASTER-far0,ay=-positions[a+2]/RASTER-far1,az=positions[a+1],bx=positions[b]/RASTER-far0-ax,by=-positions[b+2]/RASTER-far1-ay,cx=positions[c]/RASTER-far0-ax,cy=-positions[c+2]/RASTER-far1-ay,w=bx*cy-cx*by;if(Math.abs(w)<1e-9)continue;
+   const i0=Math.max(0,Math.ceil(ax+Math.min(0,bx,cx))),i1=Math.min(farX-1,Math.floor(ax+Math.max(0,bx,cx))),j0=Math.max(0,Math.ceil(ay+Math.min(0,by,cy))),j1=Math.min(farY-1,Math.floor(ay+Math.max(0,by,cy))),dz=positions[b+1]-az,ez=positions[c+1]-az;
+   for(let j=j0;j<=j1;j++)for(let i=i0;i<=i1;i++){const px=i-ax,py=j-ay,u=(px*cy-cx*py)/w,v=(bx*py-px*by)/w;if(u>=-1e-6&&v>=-1e-6&&u+v<=1+1e-6)raster[j*farX+i]=az+dz*u+ez*v;}
+  }
+ };
+ const beyond=(x,y)=>{
+  if(!raster)lay();const u=x/RASTER-far0,v=y/RASTER-far1,i=Math.floor(u),j=Math.floor(v);
+  if(i>=0&&j>=0&&i<farX-1&&j<farY-1){const o=j*farX+i,a=u-i,b=v-j,z=(raster[o]*(1-a)+raster[o+1]*a)*(1-b)+(raster[o+farX]*(1-a)+raster[o+farX+1]*a)*b;if(z===z)return z;}
+  // (Past the last ring only the hills' own height is left: Goiânia's towers over 5 km off, their heads over the haze.)
+  const out=Math.max(t.x0-x,t.y0-y,x-x1,y-y1);return (out<rings.at(-1)?onRings(x,y):null)??base+22+hill(x,y)*38+Math.hypot(Math.max(0,t.x0-x,x-x1),Math.max(0,t.y0-y,y-y1))*.012;
+ };
+ const drawn=(x,y)=>inGrid(x,y)?(onGrid?onGrid(x,y):terrainHeight(data,x,y)):realFar?farGround?.(x,y)??null:beyond(x,y);
+ const own=!town;town??=new Town({level:mobile?'leve':'completo'});
  if(skyline){
   // A real city around the circuit (Brasília: the DF cadastre's tall or large buildings out to 3.5 km,
   // superquadras, the Setor Noroeste, the Eixo Monumental; Goiânia: the city's registered towers and the
   // houses of the neighbourhoods around the circuit) instead of generic rooftops and towers.
-  const cols=Object.fromEntries(skyline.columns.map((k,i)=>[k,i])),blocks=[],drums=[],homes=[];
-  // A skyline item may carry its own ground height (cols.z: Floripa, from the city's 1 m terrain model).
-  const at=(b,x,y)=>cols.z!==undefined?b[cols.z]:groundAt(x,y);
+  // A phone keeps half of the houses. (The draws their colours took are still taken: the trees after them keep their places.)
+  const items=[];
   for(const b of skyline.items){
-   const x=b[cols.x],y=b[cols.y],kind=b[cols.kind];
-   // Real house footprints get tiled roofs like the generic rooftops; a phone keeps half of them.
-   if(kind==='casa'){if(mobile&&rand()<.5)continue;homes.push({x,y,z:at(b,x,y)-1.2,w:b[cols.w],d:b[cols.d],h:b[cols.h],turn:b[cols.heading],color:[.42+rand()*.14,.12+rand()*.05,.05]});continue;}
-   const g=.5+rand()*.12,item={x,y,z:at(b,x,y)-2.5,w:b[cols.w],d:b[cols.d],h:b[cols.h]+2.5,turn:b[cols.heading],color:kind==='predio'?[g+.08,g+.06,g+.02]:[g,g+.01,g+.02]};
-   (kind==='redondo'?drums:blocks).push(item);
+   const kind=b[cols.kind];if(kind==='casa'){if(mobile&&rand()<.5)continue;rand();rand();}else rand();
+   items.push({x:b[cols.x],y:b[cols.y],w:b[cols.w],d:b[cols.d],h:b[cols.h],turn:b[cols.heading],kind,z:cols.z===undefined?null:b[cols.z]});
   }
-  const material=sceneryMaterial('house'),compose=(item,matrix,color)=>{matrix.compose(new THREE.Vector3(item.x,item.z,-item.y),new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(0,1,0),item.turn),new THREE.Vector3(item.w,item.h,item.d));color.setRGB(...item.color);};
-  root.add(chunked('Horizonte_cidade',houseGeometry(true),material,blocks,compose,{size:1500,shadows:false}));
-  if(drums.length)root.add(chunked('Horizonte_redondos',houseGeometry('round'),material,drums,compose,{size:3000,shadows:false}));
-  if(homes.length)root.add(chunked('Horizonte_casas',houseGeometry(false),material,homes,compose,{size:1100,shadows:false}));
-  buildings=blocks.length+drums.length+homes.length;
-  for(const mark of data.scenery.landmarks??[])if(mark.kind==='torre_tv'){const tower=tvTower(mark.h);tower.position.set(mark.x,groundAt(mark.x,mark.y)-.5,-mark.y);tower.name=mark.name;root.add(tower);buildings++;}
+  town.add(items,{ground:drawn,far:true});buildings=items.length;
+  for(const mark of data.scenery.landmarks??[])if(mark.kind==='torre_tv'){const tower=tvTower(mark.h);tower.position.set(mark.x,(drawn(mark.x,mark.y)??base)-.5,-mark.y);tower.name=mark.name;root.add(tower);buildings++;}
  }else if(urban&&!realFar){
   // Neighbourhood rooftops and, farther out, taller towers toward the city centre (north at Interlagos).
-  const items=[],towers=[],count=mobile?1400:3600;
+  const items=[],count=mobile?1400:3600;
   for(let i=0;i<count;i++){
    const b=border[Math.floor(rand()*N)],rx=b[0]-cx,ry=b[1]-cy,rl=Math.hypot(rx,ry),dx=b[2]*.4+rx/rl*.6,dy=b[3]*.4+ry/rl*.6,dl=Math.hypot(dx,dy);
    const dist=12+Math.pow(rand(),1.6)*1200,x=b[0]+dx/dl*dist+(rand()-.5)*60,y=b[1]+dy/dl*dist+(rand()-.5)*60;
-   const f=smooth(0,1400,dist),edgeZ=terrainHeight(data,b[0],b[1]),z=edgeZ*(1-f)+(base+22+hill(x,y)*38+dist*.012)*f;
    const floors=rand()<.08?3+Math.floor(rand()*6):1+Math.floor(rand()*2);
-   // Blocks of flats get a flat roof (with the towers), not a house's pyramid on top of five floors.
-   (floors>2?towers:items).push({x,y,z:z-1.2,w:6+rand()*4,d:8+rand()*6,h:floors*3+1,turn:Math.round(rand()*4)*Math.PI/2+(rand()-.5)*.3,color:floors>2?[.4,.42,.44]:[.42+rand()*.14,.12+rand()*.05,.05]});
+   items.push({x,y,w:6+rand()*4,d:8+rand()*6,h:floors*3+1,turn:Math.round(rand()*4)*Math.PI/2+(rand()-.5)*.3,kind:floors>2?'predio':'casa'});if(floors<3){rand();rand();}
   }
   for(let i=0;i<(mobile?90:220);i++){
    const angle=cityAngle+(rand()-.5)*2.4,dist=1700+rand()*2300,x=cx+Math.cos(angle)*dist,y=cy+Math.sin(angle)*dist+Math.max(0,dist-1500)*.2*Math.sin(cityAngle);
    // Long slab blocks, slender towers and the ordinary ones between.
    const shape=rand(),slab=shape<.25,slim=shape>.82;
-   towers.push({x,y,z:base+15+hill(x,y)*38+dist*.012,w:slab?30+rand()*26:14+rand()*18,d:slab?12+rand()*5:14+rand()*18,h:slab?24+rand()*30:slim?70+rand()*80:28+Math.pow(rand(),2)*95,turn:rand()*Math.PI,color:[.26+rand()*.12,.29+rand()*.12,.33+rand()*.12]});
+   items.push({x,y,w:slab?30+rand()*26:14+rand()*18,d:slab?12+rand()*5:14+rand()*18,h:slab?24+rand()*30:slim?70+rand()*80:28+Math.pow(rand(),2)*95,turn:rand()*Math.PI,kind:'predio'});rand();rand();rand();
   }
-  const material=sceneryMaterial('house'),compose=(item,matrix,color)=>{matrix.compose(new THREE.Vector3(item.x,item.z,-item.y),new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(0,1,0),item.turn),new THREE.Vector3(item.w,item.h,item.d));color.setRGB(...item.color);};
-  root.add(chunked('Horizonte_casas',houseGeometry(false),material,items,compose,{size:1100,shadows:false}));
-  root.add(chunked('Horizonte_predios',towerGeometry(),material,towers,compose,{size:3000,shadows:false}));
-  buildings=items.length+towers.length;
+  separate(items);town.add(items,{ground:drawn,far:true});buildings=items.length;
  }else if(rural){
   // Farmhouses and sheds scattered over the fields, one or two hundred metres apart.
   const items=[],count=mobile?60:160;
   for(let i=0;i<count;i++){
-   const b=border[Math.floor(rand()*N)],rx=b[0]-cx,ry=b[1]-cy,rl=Math.hypot(rx,ry),dx=b[2]*.4+rx/rl*.6,dy=b[3]*.4+ry/rl*.6,dl=Math.hypot(dx,dy);
-   const dist=40+Math.pow(rand(),1.3)*1500,x=b[0]+dx/dl*dist+(rand()-.5)*120,y=b[1]+dy/dl*dist+(rand()-.5)*120;
-   const f=smooth(0,1400,dist),edgeZ=terrainHeight(data,b[0],b[1]),z=edgeZ*(1-f)+(base+22+hill(x,y)*38+dist*.012)*f,shed=rand()<.3;
-   items.push({x,y,z:z-1.2,w:shed?12+rand()*14:7+rand()*4,d:shed?20+rand()*30:8+rand()*5,h:shed?5+rand()*2:3.6+rand()*1.2,turn:rand()*Math.PI,color:shed?[.55,.56,.57]:[.45+rand()*.14,.13+rand()*.05,.06]});
+   // (Their feet on the drawn ground: by the hills' formula some stood in it up to the roof, a pale disc on the grass.)
+   const [x,,back]=spot(Math.floor(rand()*N)+rand()*.999,40+Math.pow(rand(),1.3)*1500+rand()*60),shed=rand()<.3;
+   items.push({x,y:-back,w:shed?12+rand()*14:7+rand()*4,d:shed?20+rand()*30:8+rand()*5,h:shed?5+rand()*2:3.6+rand()*1.2,turn:rand()*Math.PI,kind:shed?'galpao':'sitio'});if(!shed){rand();rand();}
   }
-  root.add(chunked('Horizonte_sitios',houseGeometry(false),sceneryMaterial('house'),items,(item,matrix,color)=>{matrix.compose(new THREE.Vector3(item.x,item.z,-item.y),new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(0,1,0),item.turn),new THREE.Vector3(item.w,item.h,item.d));color.setRGB(...item.color);},{size:1100,shadows:false}));
+  town.add(items,{ground:drawn,far:true});
   buildings=items.length;
  }
- return {root,buildings};
-}
-
-// Race-day shirts, linear albedo a little duller than paint: mostly white, black, grey and navy,
-// Brazil yellow and green, a few team colours; null: any muted colour. Fan clubs fill a sector
-// with their own colours: Brazil, a red team, a blue team.
-const SHIRTS={white:[.58,.58,.56],black:[.03,.03,.034],grey:[.24,.24,.24],navy:[.04,.06,.15],denim:[.16,.26,.38],yellow:[.52,.42,.08],green:[.05,.19,.08],red:[.33,.06,.05],orange:[.44,.2,.06],wine:[.17,.04,.06],sky:[.3,.44,.58]};
-const SHIRT_MIX=[['white',18],['black',13],['grey',8],['navy',10],['denim',5],['yellow',13],['green',7],['red',7],['orange',3],['wine',3],['sky',3],[null,10]];
-const FAN_CLUBS=[null,[['yellow',45],['green',30],['navy',10],['white',15]],[['red',45],['white',25],['black',30]],[['navy',35],['sky',25],['white',30],['yellow',10]]];
-const hash2=(i,j)=>{const h=Math.sin(i*127.1+j*311.7)*43758.5453;return h-Math.floor(h);};
-function valueNoise(x,y){const i=Math.floor(x),j=Math.floor(y),u=x-i,v=y-j,su=u*u*(3-2*u),sv=v*v*(3-2*v);return (hash2(i,j)*(1-su)+hash2(i+1,j)*su)*(1-sv)+(hash2(i,j+1)*(1-su)+hash2(i+1,j+1)*su)*sv;}
-// Worn and washed: a shirt is about 15% greyer than its dye (the flat, full colours read as toys).
-const washed=c=>{const l=.2126*c[0]+.7152*c[1]+.0722*c[2];return c.map(v=>l+(v-l)*.85);};
-function pickShirt(table,rand){
- let r=rand()*table.reduce((s,[,w])=>s+w,0);
- for(const [name,w] of table)if((r-=w)<=0){
-  if(name)return washed(SHIRTS[name]);
-  const c=[.08+rand()*.3,.08+rand()*.26,.08+rand()*.26],l=(c[0]+c[1]+c[2])/3;return c.map(v=>l+(v-l)*.7);
- }
- return SHIRTS.white;
-}
-// A seated fan facing +z (origin on the seat, limb ids for the pose in sceneryMaterial's FAN_POSE):
-// torso, arms resting on the thighs, legs down to the step below, head, and a small flag on a stick
-// in the right hand, folded away unless the fan waves it.
-// far: the figure seen from beyond CROWD_NEAR, about a third to a half of the triangles: three-sided limbs, a four-sided
-// torso, a low head and cap, no neck and no shoes (under a pixel there). The same limbs and masks, so it takes the same
-// pose, colours and flag in the same program.
-function fanGeometry(mobile,far=false){
- const parts=[],white=()=>[1,1,1],sides=far?3:mobile?4:6,limb=(r,from,to,mask,id)=>{
-  const a=new THREE.Vector3(...from),b=new THREE.Vector3(...to),d=b.clone().sub(a),len=d.length();
-  const g=new THREE.CylinderGeometry(r,r*.9,len,sides,1,true);
-  g.applyQuaternion(new THREE.Quaternion().setFromUnitVectors(new THREE.Vector3(0,1,0),d.normalize()));g.translate(...a.add(b).multiplyScalar(.5).toArray());
-  parts.push({geometry:g,mask,color:white,attrs:{limb:id}});
- };
- parts.push({geometry:new THREE.CylinderGeometry(.165,.14,.5,far?4:sides+2).scale(1,1,.62).translate(0,.53,0),mask:1,color:white,attrs:{limb:0}});
- for(const x of [-1,1]){
-  // T-shirt sleeves, bare forearms.
-  limb(.055,[x*.2,.76,0],[x*.21,.47,.1],1,x<0?1:3);limb(.04,[x*.21,.47,.1],[x*.12,.35,.34],2,x<0?2:4);
-  limb(.075,[x*.09,.3,.02],[x*.1,.31,.36],3,5);limb(.06,[x*.1,.3,.38],[x*.1,-.08,.42],3,6);
-  if(!far)parts.push({geometry:new THREE.BoxGeometry(.1,.08,.24).translate(x*.1,-.13,.47),mask:0,color:()=>[.05,.05,.055],attrs:{limb:6}});
- }
- if(!far)parts.push({geometry:new THREE.CylinderGeometry(.05,.055,.1,6,1,true).translate(0,.81,0),mask:2,color:white,attrs:{limb:7}});
- parts.push({geometry:new THREE.SphereGeometry(.105,far?4:mobile?6:8,far?3:mobile?4:6).scale(.92,1.12,1).translate(0,far?.93:.95,.01),mask:2,color:white,attrs:{limb:7}});
- parts.push({geometry:new THREE.SphereGeometry(.112,far?4:mobile?6:8,far?2:3,0,Math.PI*2,0,Math.PI*.42).scale(.94,1.1,1.02).translate(0,far?.95:.97,-.01),mask:4,color:white,attrs:{limb:7}});
- // The flag: the stick carries on from the forearm (raised, it points up), the cloth hangs from its
- // top on both faces; colour data: distance from the stick and the face side, for the ripple.
- const E=new THREE.Vector3(...FAN_ELBOW),H=new THREE.Vector3(...FAN_HAND),dir=H.clone().sub(E).normalize(),top=new THREE.Vector3(...FLAG_TOP);
- const stick=new THREE.CylinderGeometry(.01,.01,.66,3,1,true);stick.applyQuaternion(new THREE.Quaternion().setFromUnitVectors(new THREE.Vector3(0,1,0),dir));stick.translate(...H.clone().addScaledVector(dir,.29).toArray());
- parts.push({geometry:stick,mask:0,color:()=>[.12,.1,.08],attrs:{limb:8}});
- const across=new THREE.Vector3(1,0,0).addScaledVector(dir,-dir.x).normalize(),face=new THREE.Vector3().crossVectors(across,dir).normalize();
- for(const s of [1,-1]){
-  const pos=[],nor=[],col=[],idx=[];
-  for(let v=0;v<2;v++)for(let u=0;u<3;u++){pos.push(...top.clone().addScaledVector(across,u/2*.46).addScaledVector(dir,-v*.31).toArray());nor.push(...face.clone().multiplyScalar(s).toArray());col.push(u/2,s,v);}
-  for(let u=0;u<2;u++)idx.push(...(s>0?[u,u+3,u+1,u+1,u+3,u+4]:[u,u+1,u+3,u+1,u+4,u+3]));
-  const g=new THREE.BufferGeometry();g.setAttribute('position',new THREE.Float32BufferAttribute(pos,3));g.setAttribute('normal',new THREE.Float32BufferAttribute(nor,3));g.setIndex(idx);
-  parts.push({geometry:g,mask:5,colors:new Float32Array(col),attrs:{limb:8}});
- }
- return merge(parts);
-}
-
-// Seated fans on every grandstand step found in the static scene. Each step is a box; its top face
-// gives the row. A step may also be {corners, face: [x, z], depth, sun}: the direction its fans look,
-// how deep the row sits under a roof (0 front, 1 back) and the share of it the sun reaches.
-// Friends sit together in one colour, fan clubs fill sectors, seats empty in patches; some fans
-// stand, cheer or wave a flag, and everyone moves on their own clock. One draw call per circuit.
-// lean (Baixo, integrated video): seats a quarter further apart, a fifth fewer fans.
-// step.stand: a row of people standing (on a city's sidewalk behind the fences: city-crowd.js), none seated; step.ground(x, y):
-// each one's feet on the ground there (a sidewalk climbing a hill), not on the row's highest corner.
-export function createCrowd(steps,{mobile=false,lean=false}={}){
- // keep: each fan's own draw, from a second stream so the stands' layout is as before; fill(f) shows the fans whose draw
- // is under f (Modo História's supporters' morale, story-career.js standsFill), so the empty seats fall anywhere.
- const rand=random(steps.length*131+7),keep=random(steps.length*977+3),items=[],spacing=lean?1.22:mobile?.98:.69;
- for(const step of steps){
-  const corners=step.corners??step,face=step.face;
-  // Order the four corners around the centre so consecutive points share an edge.
-  const mx=corners.reduce((v,q)=>v+q.x,0)/4,mz=corners.reduce((v,q)=>v+q.z,0)/4,top=[...corners].sort((u,v)=>Math.atan2(u.z-mz,u.x-mx)-Math.atan2(v.z-mz,v.x-mx));
-  const [a,b,c,d]=top,cx=(a.x+b.x+c.x+d.x)/4,cz=(a.z+b.z+c.z+d.z)/4,y=Math.max(a.y,b.y,c.y,d.y);
-  // Longest edge of the top face is the row direction.
-  const edges=[[a,b],[b,c],[c,d],[d,a]].map(([p,q])=>({dx:q.x-p.x,dz:q.z-p.z,l:Math.hypot(q.x-p.x,q.z-p.z)})).sort((u,v)=>v.l-u.l),row=edges[0];
-  if(row.l<4)continue;let ux=row.dx/row.l,uz=row.dz/row.l;
-  // Fans look along (-uz, ux): turn the row so that is the requested direction.
-  if(face&&face[1]*ux-face[0]*uz<0){ux=-ux;uz=-uz;}
-  const turn=Math.atan2(-uz,ux),covered=step.depth!==undefined,sun=step.sun??1,sky=covered?.82-.48*Math.pow(step.depth,.75):1;
-  // Each row starts at its own offset and seats are not evenly spaced, so fans never line up in columns.
-  let group=0,shirt=null,standing=false;
-  for(let t=-row.l/2+.3+rand()*spacing*.8;t<row.l/2-.3;t+=spacing*(.82+rand()*.36)){
-   const px=cx+ux*t,pz=cz+uz*t;
-   if(valueNoise(px*.23+7.3,pz*.23+(step.depth??0)*2.6)<.17||rand()<.04){group=0;continue;}
-   const club=FAN_CLUBS[(n=>n<.27?1:n>.8?3:n>.7?2:0)(valueNoise(px/24+3.1,pz/24-1.7))];
-   if(group<=0){group=1+Math.floor(Math.pow(rand(),1.7)*5);shirt=pickShirt(club&&rand()<.6?club:SHIRT_MIX,rand);standing=!!step.stand||rand()<.07;}
-   group--;
-   const own=rand()<.72?shirt:pickShirt(club&&rand()<.5?club:SHIRT_MIX,rand),bright=.8+rand()*.32,r=rand();
-   // Poses as in FAN_POSE: seated 0, folded 1, phone 2, elbows on knees 3, standing 4, cheering 5, flag 6/7.
-   const pose=standing?(r<.6?4:r<.84?5:7):r<.07?2:r<.19?1:r<.27?3:r<.31?5:r<.345?6:0;
-   const depth=(rand()-.5)*.14,along=t+(rand()-.5)*.1;
-   const ix=cx+ux*along-uz*depth,iy=-(cz+uz*along+ux*depth);
-   items.push({x:ix,y:iy,z:step.ground?.(ix,iy)??y,turn,color:own.map(v=>v*bright),scale:.93+rand()*.14,pose,seed:rand(),sun,sky:sky*(.93+rand()*.14),street:!!step.stand,keep:step.stand?0:keep()});
+ // Trees out there too (cards all of them: tree-field.js), in woods, thickets and tree lines whose round crowns overlap and
+ // come down to the ground: one by one, spread evenly, a flat crown on a trunk thinner than a pixel was a saucer in the air.
+ // None as far as the land is nearly the fog's colour (reach). From their own random, so everything else keeps its place.
+ if(forest&&trees&&!realFar){
+  const r=random(N*613+trees),items=[],size=Math.pow(4200/trees,.15);
+  const arc=rings.map((_,k)=>{const out=[0];for(let i=0;i<N;i++){const a=(i*R+k)*3,b=((i+1)%N*R+k)*3;out.push(out[i]+Math.hypot(positions[b]-positions[a],positions[b+2]-positions[a+2]));}return out;});
+  // The e that lies `metres` further round than e, that far out (the fans at the corners are wide: by length, not by point).
+  const round=(e,metres,dist)=>{
+   const [k,u]=band(dist),len=i=>arc[k][i]*(1-u)+arc[k+1][i]*u,i=Math.floor(e),whole=len(N),m=(((len(i)+(len(i+1)-len(i))*(e-i)+metres)%whole)+whole)%whole;
+   let lo=0,hi=N;while(hi-lo>1){const c=(lo+hi)>>1;if(len(c)<=m)lo=c;else hi=c;}
+   return lo+Math.min(.999,(m-len(lo))/Math.max(1e-6,len(lo+1)-len(lo)));
+  };
+  while(items.length<trees){
+   const dist=30+Math.pow(r(),1.2)*(reach-30),e=round(0,r()*1e5,dist),grown=Math.min(17,(urban?7+r()*4:rural?8+r()*6:4.5+r()*3.5)*(1+dist/3600)*size),pick=r(),tone=r(),dry=urban?.1:rural?.15:.6,skew=(r()-.5)*.5;
+   // A few by themselves (gardens, pastures: only where they are seen as trees), a line of them (a stream, a fence) or a wood.
+   const few=dist<700&&pick<(urban?.6:.3),line=!few&&pick>(urban?.9:.72),n=few?1+Math.floor(r()*(urban?6:4)):line?10+Math.floor(r()*24):9+Math.floor(r()*r()*60),step=grown*(few?1.1:.62),deep=step*Math.sqrt(n/Math.PI/(2+r()*2.5)),long=n*step*step/(Math.PI*deep);
+   for(let i=0;i<n&&items.length<trees;i++){
+    // (A wood is filled evenly from its middle out, as a sunflower's head is.)
+    const out=Math.sqrt((i+.5)/n),turn=i*2.39996,x=line?(i-n/2)*step*.9:out*Math.cos(turn)*long,y=(line?0:out*Math.sin(turn)*deep)+x*skew*(few?0:1)+(r()-.5)*step*.7,far=Math.min(reach,Math.max(9,dist+y)),p=spot(round(e,x+(r()-.5)*step*.7,far),far);
+    // Bushes along its edge and between the trunks, broad crowns, now and then a eucalypt over them; lower toward its ends.
+    const kind=r(),bush=!few&&kind<.18+.4*out*out,tall=!bush&&kind>(few?.86:.9),h=grown*(.82+r()*.4)*(few?1:1.1-.35*out*out)*(bush?.72:tall?1.4:1);
+    items.push({x:p[0],y:-p[2],z:p[1]-.4-h*(bush?.12:.2)*smooth(120,500,dist),height:h,width:h*(bush?1.5:tall?.5:.95)*(.9+r()*.25),turn:r()*Math.PI*2,color:treeGreen(r()<.65?tone:r(),r(),dry*r()),kind:tall?'tall':'round',species:bush?'arbusto':tall?'eucalipto':'folhosa'});
+   }
   }
+  forest.add(items,{horizon:true});
  }
- // Blocks of CROWD_CELL metres, each drawn near or far (fanGeometry far) as it looks to the camera of that draw (crowdNear:
- // within CROWD_NEAR through that camera's lens or not): the choice is made in the draw itself (onBeforeRender, one instance count or the other at
- // zero), so the main view, the cars' reflection probe and the mirrors each pick their own, with no update to call.
- // Most of a lap sees every fan far; on the main straight only the blocks beside the car are near.
- const near=fanGeometry(mobile),far=fanGeometry(mobile,true),material=sceneryMaterial('crowd'),root=new THREE.Group(),matrix=new THREE.Matrix4(),color=new THREE.Color(),blocks=new Map(),eye=new THREE.Vector3();root.name='Torcida';
- for(const item of items){const key=Math.floor(item.x/CROWD_CELL)+':'+Math.floor(item.y/CROWD_CELL);if(!blocks.has(key))blocks.set(key,[]);blocks.get(key).push(item);}
- const shown=[];
- for(const list of blocks.values()){
-  // In the order of their draws: the first `count` instances are the fans a fill shows (a city's street fans always, their
-  // posts stay solid).
-  list.sort((a,b)=>a.keep-b.keep);
-  // Each block its own geometries over the shared buffers, for its per-fan pose data (shared by its two meshes).
-  const data=new Float32Array(list.length*4),fanData=new THREE.InstancedBufferAttribute(data,4),n=list.length;
-  const [close,distant]=[near,far].map(geometry=>{
-   const g=new THREE.BufferGeometry();for(const [k,v] of Object.entries(geometry.attributes))g.setAttribute(k,v);g.setIndex(geometry.index);g.boundingSphere=geometry.boundingSphere.clone();g.boundingSphere.radius+=1;g.setAttribute('fanData',fanData);
-   const mesh=new THREE.InstancedMesh(g,material,n);mesh.castShadow=false;mesh.receiveShadow=true;return mesh;
-  });
-  close.name='Torcida_bloco';distant.name='Torcida_bloco_longe';distant.userData.farCrowd=true;
-  list.forEach((item,i)=>{matrix.compose(new THREE.Vector3(item.x,item.z,-item.y),new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(0,1,0),item.turn),new THREE.Vector3(item.scale,item.scale,item.scale));color.setRGB(...item.color);for(const mesh of [close,distant]){mesh.setMatrixAt(i,matrix);mesh.setColorAt(i,color);}data.set([item.pose,item.seed,item.sun,item.sky],i*4);});
-  close.computeBoundingSphere();distant.boundingSphere=close.boundingSphere.clone();
-  // (each camera keeps its last choice for crowdNear's give; both meshes of the block agree within a pass)
-  const {center,radius}=close.boundingSphere,chosen=new WeakMap(),isNear=camera=>{const near=crowdNear(eye.setFromMatrixPosition(camera.matrixWorld).distanceTo(center)-radius,camera,chosen.get(camera));chosen.set(camera,near);return near;};
-  const block={keeps:list.map(item=>item.keep),count:n};shown.push(block);
-  close.onBeforeRender=(renderer,scene,camera)=>{close.count=isNear(camera)?block.count:0;};
-  distant.onBeforeRender=(renderer,scene,camera)=>{distant.count=isNear(camera)?0:block.count;};
-  root.add(close,distant);
- }
- let filled=1;
- const fill=f=>{f=Math.max(0,Math.min(1,f));if(f===filled)return;filled=f;for(const b of shown){let k=0;while(k<b.keeps.length&&b.keeps[k]<f)k++;b.count=f>=1?b.keeps.length:k;}root.visible=shown.some(b=>b.count>0);};
- // (Those standing on the ground, a city's sidewalks: posts where a car may come at them, physics.js addRoamSolids.)
- return {root,count:items.length,standing:items.filter(it=>it.street).map(it=>({x:it.x,y:it.y,r:.3})),fill,
-  shown:()=>shown.reduce((sum,b)=>sum+b.count,0)};
-}
-const CROWD_CELL=60,CROWD_NEAR=50,CROWD_GIVE=4,LENS_REF=Math.tan(29*Math.PI/180);
-// Near or far by how big a block looks, not by its metres alone: the distance shortened by the lens (the broadcast
-// camera's long lens showed far fans 55-91 px tall; immersive-visuals.js detailLevel's rule, 29° the chase lens's
-// half height), with CROWD_GIVE metres of give either way from the camera's last choice (was: undefined the first time),
-// so a block on the line keeps its figure instead of flickering between the two from frame to frame.
-export function crowdNear(distance,camera,was){
- const zoom=camera.isPerspectiveCamera?Math.tan(camera.fov*Math.PI/360)/(camera.zoom||1)/LENS_REF:1;
- return distance*zoom<CROWD_NEAR+(was===undefined?0:was?CROWD_GIVE:-CROWD_GIVE);
+ if(own)root.add(town.build().root);raster=null;
+ return {root,buildings,drawn,onRings,town};
 }
 
+export const hash2=(i,j)=>{const h=Math.sin(i*127.1+j*311.7)*43758.5453;return h-Math.floor(h);};
+export function valueNoise(x,y){const i=Math.floor(x),j=Math.floor(y),u=x-i,v=y-j,su=u*u*(3-2*u),sv=v*v*(3-2*v);return (hash2(i,j)*(1-su)+hash2(i+1,j)*su)*(1-sv)+(hash2(i,j+1)*(1-su)+hash2(i+1,j+1)*su)*sv;}
 // Static circuit buildings from the GLB and the Curvelo scene get world-mapped
 // concrete, ribbed garage doors and reflective glass instead of flat colours; the painted
 // lines (GLB Pintura_branca, the open circuits' Pintura_borda) get wear.
@@ -1990,33 +1301,34 @@ export function structureMaterial(material,textures,cache=new Map()){
  if(kind==='glass'){upgraded.color.setRGB(.02,.035,.045);upgraded.roughness=.06;upgraded.metalness=.4;skyMirror(upgraded);}
  else{
   upgraded.roughness=kind==='metal'?.42:kind==='roof'?.55:kind==='paint'?.62:.92;upgraded.metalness=kind==='metal'?.55:0;
-  if(kind==='concrete')upgraded.color.setRGB(.56,.56,.54);
+  if(kind==='concrete')upgraded.color.setRGB(.4,.396,.38);
   upgraded.onBeforeCompile=shader=>{
-   shader.uniforms.concreteMap={value:textures.concrete};
+   shader.uniforms.wallMap={value:textures.wall??null};if(kind==='paint')shader.uniforms.groundNoiseMap={value:groundNoiseTexture()};
    shader.vertexShader=shader.vertexShader.replace('#include <common>','#include <common>\nvarying vec3 vStructWorld,vStructNormal;').replace('#include <begin_vertex>','#include <begin_vertex>\nvStructWorld=(modelMatrix*vec4(transformed,1.0)).xyz;vStructNormal=normalize(mat3(modelMatrix)*objectNormal);');
    shader.fragmentShader=shader.fragmentShader.replace('#include <common>',`#include <common>
-uniform sampler2D concreteMap;varying vec3 vStructWorld,vStructNormal;
-float structHash(vec2 p){return fract(sin(dot(p,vec2(127.1,311.7)))*43758.5453);}
+uniform sampler2D wallMap;varying vec3 vStructWorld,vStructNormal;
+${kind==='paint'?GROUND_NOISE_GLSL:''}float structHash(vec2 p){return fract(sin(dot(p,vec2(127.1,311.7)))*43758.5453);}
 float structNoise(vec2 p){vec2 i=floor(p),f=fract(p);f=f*f*(3.0-2.0*f);return mix(mix(structHash(i),structHash(i+vec2(1,0)),f.x),mix(structHash(i+vec2(0,1)),structHash(i+vec2(1,1)),f.x),f.y);}`).replace('#include <map_fragment>',`#include <map_fragment>
 #if STRUCTURE_KIND==4
- // Painted lines, by world position (the GLB lines carry no UVs): brighter or duller at 0.3, 4 and
- // 40 m, worn through to the asphalt in places (about a tenth), smudged with rubber where cars cross.
- // The finer terms (3, 12 and 30 cm) give way to their average as a pixel grows over them (a line far ahead
- // at a grazing look), the worn edge softens with it: MSAA does not filter shading, they would crawl.
+ // Painted lines, by world position (the GLB lines carry no UVs): duller and brighter by metres, pitted everywhere the
+ // stones' tops wore through, gone in patches, crossed by the tyres' black. The fields' mip levels take the fine ones
+ // to their mean as a pixel grows over them (a line far ahead at a grazing look): MSAA does not filter shading.
  vec2 paintW=vStructWorld.xz;float paintPx=length(fwidth(paintW));
- diffuseColor.rgb*=mix(.8,1.03,structNoise(paintW*.25)*.6+structNoise(paintW*.025)*.4)*mix(.9,1.02,mix(.5,structNoise(paintW*3.3),1.0-smoothstep(.12,.35,paintPx)));
- float paintThrough=smoothstep(.66-paintPx*.25,.8+paintPx*.25,structNoise(paintW*1.3+3.1)*.65+mix(.5,structNoise(paintW*8.0),1.0-smoothstep(.05,.15,paintPx))*.2+mix(.5,structNoise(paintW*31.0),1.0-smoothstep(.012,.04,paintPx))*.15);
- float paintRubber=smoothstep(.5,.85,structNoise(paintW*.45+7.7))*.45;
- diffuseColor.rgb=mix(diffuseColor.rgb*(1.0-paintRubber),vec3(.075,.073,.07),paintThrough*.85);
+ vec4 paintBroad=groundNoise4(paintW*.13+2.7),paintMid=groundNoise4(paintW*1.35+3.1),paintSpeck=groundNoise4(paintW*9.0),paintGrain=groundNoise4(paintW*52.0);
+ float paintLine=mix(.69,.48,paintBroad.r*paintBroad.r),paintField=paintMid.r*.38+paintSpeck.r*.3+paintGrain.r*.32;
+ float paintThrough=smoothstep(paintLine-.03-paintPx*.6,paintLine+.05+paintPx*.6,paintField);
+ float paintRubber=smoothstep(.55,.85,paintMid.b*.55+paintBroad.b*.25+paintSpeck.b*.2)*.6;
+ diffuseColor.rgb*=(.68+.2*paintBroad.g)*(.92+.12*paintMid.g)*(.94+.1*paintGrain.g);
+ diffuseColor.rgb=mix(mix(diffuseColor.rgb,diffuseColor.rgb*vec3(1.0,.93,.8),paintSpeck.a*paintMid.a*.8)*(1.0-paintRubber),vec3(.085,.084,.082)*(.7+.6*paintGrain.b),paintThrough*.88);
 #else
 vec3 blendN=pow(abs(normalize(vStructNormal)),vec3(4.0));blendN/=blendN.x+blendN.y+blendN.z;
-vec3 wall=texture2D(concreteMap,vStructWorld.zy/3.2).rgb*blendN.x+texture2D(concreteMap,vStructWorld.xz/3.2).rgb*blendN.y+texture2D(concreteMap,vStructWorld.xy/3.2).rgb*blendN.z;
+// The cast concrete's grey detail (gerar_concreto_parede.py: twice the texel, 1 on average), a 1.8 m scan drawn at 2.4 m and
+// again turned and larger, so its pores and form marks never line up into a tile.
+#define WALL_AT(p) (texture2D(wallMap,(p)/2.4).r*1.2+texture2D(wallMap,mat2(.8,.6,-.6,.8)*(p)/6.1+.37).r*.8)
+vec3 wall=vec3(WALL_AT(vStructWorld.zy)*blendN.x+WALL_AT(vStructWorld.xz)*blendN.y+WALL_AT(vStructWorld.xy)*blendN.z);
 #endif
 #if STRUCTURE_KIND==1
- // Cast concrete, not gravel: soften the aggregate toward its average and add broad weathering.
- vec3 wallAvg=texture2D(concreteMap,vStructWorld.xz/3.2,9.0).rgb;
- wall=wallAvg+(wall-wallAvg)*.2;
- float weather=texture2D(concreteMap,vStructWorld.xz/41.0+vec2(vStructWorld.y*.021,0.0)).g/max(wallAvg.g,.01);
+ float weather=.5+structNoise(vStructWorld.xz/9.0+vec2(vStructWorld.y*.13,0.0))*.6+structNoise(vStructWorld.xz/2.3+vStructWorld.y*.4)*.4;
  // Walls are cast in 3 m panels: each its own tone, sawn joints, rain streaks running down, broad stains.
  vec3 sn=normalize(vStructNormal);
  float panelAlong=abs(sn.x)>abs(sn.z)?vStructWorld.z:vStructWorld.x,upright=1.0-smoothstep(.5,.8,abs(sn.y));
@@ -2024,14 +1336,14 @@ vec3 wall=texture2D(concreteMap,vStructWorld.zy/3.2).rgb*blendN.x+texture2D(conc
  float panelJoint=1.0-smoothstep(.008,.02+fwidth(panelAlong),(.5-abs(fract(panelAlong/3.0)-.5))*3.0);
  float rainStreak=structNoise(vec2(panelAlong*1.7,vStructWorld.y*.12))*.6+structNoise(vec2(panelAlong*5.0,vStructWorld.y*.3))*.4;
  float stain=structNoise(vec2(panelAlong*.08,vStructWorld.y*.16));
- diffuseColor.rgb*=wall*1.9*mix(.86,1.08,clamp(weather-.5,0.0,1.0))*(1.0-.12*blendN.y);
+ diffuseColor.rgb*=wall*mix(.8,1.1,clamp(weather-.5,0.0,1.0))*(1.0-.12*blendN.y);
  diffuseColor.rgb*=mix(1.0,panelTone*(1.0-panelJoint*.35)*mix(.88,1.04,rainStreak)*mix(.9,1.05,stain),upright);
 #elif STRUCTURE_KIND==2
  // Roller doors: horizontal ribs.
  float rib=smoothstep(.35,.5,abs(fract(vStructWorld.y*5.0)-.5));
- diffuseColor.rgb*=mix(.72,1.05,rib)*mix(vec3(1.0),wall*2.0,.35);
+ diffuseColor.rgb*=mix(.72,1.05,rib)*mix(vec3(1.0),wall,.35);
 #elif STRUCTURE_KIND==3
- diffuseColor.rgb*=mix(vec3(1.0),wall*2.0,.45);
+ diffuseColor.rgb*=mix(vec3(1.0),wall,.45);
 #endif`).replace('#include <roughnessmap_fragment>',`#include <roughnessmap_fragment>
 #if STRUCTURE_KIND==4
  roughnessFactor=clamp(roughnessFactor+paintThrough*.25-paintRubber*.1,.3,1.0);
@@ -2040,7 +1352,7 @@ vec3 wall=texture2D(concreteMap,vStructWorld.zy/3.2).rgb*blendN.x+texture2D(conc
    if(kind==='paint')carShadowPatch(shader);
   };
   upgraded.defines={STRUCTURE_KIND:kind==='concrete'?1:kind==='metal'?2:kind==='paint'?4:3};
-  upgraded.customProgramCacheKey=()=>'structure-'+kind+'-v3';
+  upgraded.customProgramCacheKey=()=>'structure-'+kind+'-v5';
  }
  cache.set(key,upgraded);return upgraded;
 }

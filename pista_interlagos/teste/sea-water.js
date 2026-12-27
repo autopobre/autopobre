@@ -116,6 +116,8 @@ export function createSea(data,{mobile=false}={}){
   seaGrid:{value:new THREE.Vector4(t.x0,t.y0,(t.nx-1)*t.step,(t.ny-1)*t.step)}};
  // (the sky in it at its full colour: sky.js SKY_REFLECTION, the world's lighting map greys it for the shade)
  const material=skyMirror(new THREE.MeshStandardMaterial({name:lake?'Agua_lagoa':'Agua_baia',color:0x2f5552,roughness:.07,metalness:0}));
+ // Kept on the material, so clearing the circuit (main.js) disposes the depth map with it.
+ material.depthOfWater=uniforms.seaDepth.value;
  material.onBeforeCompile=shader=>{
   Object.assign(shader.uniforms,uniforms);
   shader.vertexShader=shader.vertexShader.replace('#include <common>','#include <common>\nvarying vec3 vSeaWorld;').replace('#include <worldpos_vertex>','#include <worldpos_vertex>\nvSeaWorld=(modelMatrix*vec4(transformed,1.0)).xyz;');

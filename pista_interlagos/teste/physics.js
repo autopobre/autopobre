@@ -206,9 +206,9 @@ function bodyAxes(heading,pitch,roll,axes){
  j[0]=-sh;j[1]=ch;j[2]=0;
  return axes;
 }
-const renderAxes={f:[1,0,0],l:[0,1,0],u:[0,0,1],j:[0,1,0]};
+const renderAxes={f:[1,0,0],l:[0,1,0],u:[0,0,1],j:[0,1,0]},blowAxes={f:[1,0,0],l:[0,1,0],u:[0,0,1],j:[0,1,0]};
 export class TestCar {
- constructor(data){this.data=data;this.a=data.samples;this.n=this.a.length;this.pitGeo=pitGeometry(data);this.cliff=cliffEdge(data);this.decks=!!data.meta?.decks?.length;this.tunnels=!!data.meta?.tunnels?.length;this.roam=roamWorld(data);this.forks=forkWorld(data);this.closures=closureBarrier(data);this.edgeHit={};this.axes={f:[1,0,0],l:[0,1,0],u:[0,0,1],j:[0,1,0]};this.body=OPALA_BODY;this.weatherGrip=1;this.reset();}
+ constructor(data){this.blow={speed:0,slide:0,kind:'wall',point:[0,0,0],normal:[1,0,0]};this.data=data;this.a=data.samples;this.n=this.a.length;this.pitGeo=pitGeometry(data);this.cliff=cliffEdge(data);this.decks=!!data.meta?.decks?.length;this.tunnels=!!data.meta?.tunnels?.length;this.roam=roamWorld(data);this.forks=forkWorld(data);this.closures=closureBarrier(data);this.edgeHit={};this.axes={f:[1,0,0],l:[0,1,0],u:[0,0,1],j:[0,1,0]};this.body=OPALA_BODY;this.weatherGrip=1;this.reset();}
  // The body it meets the world with (OPALA_BODY, FUSCA_BODY), with its mechanics; the next reset or settle seats
  // it on its own shell.
  setBody(body){if(body!==this.body){this.body=body;this.shell=null;}return this;}
@@ -409,6 +409,16 @@ export class TestCar {
   const x=this.x+this.vx*ahead,y=this.y+this.vy*ahead,z=this.z+this.vz*ahead;
   return {x:x-u[0]*CG_HEIGHT,y:y-u[1]*CG_HEIGHT,z:z-u[2]*CG_HEIGHT,forward:[...f],left:[...l],up:[...u]};
  }
+ // The step's hardest blow to the bodywork, for its dents alone (car-dents.js): nothing here is read back by the car, so
+ // it drives the same to the last bit with or without them (scripts/testar_amassados.mjs). r from the centre of mass and n
+ // into the car, in the world; kept in the body's own frame as the car's model has it (x forward, y up from the ground
+ // under the tyres, z to its right), by axes of their own (this.axes stay as the step left them).
+ noteBlow(rx,ry,rz,nx,ny,nz,speed,slide,kind){
+  const q=this.blow;if(!(speed>q.speed))return;
+  const {f,l,u}=bodyAxes(this.heading,this.pitch,this.roll,blowAxes),p=q.point,n=q.normal;q.speed=speed;q.slide=Math.abs(slide);q.kind=kind;
+  p[0]=rx*f[0]+ry*f[1]+rz*f[2];p[1]=rx*u[0]+ry*u[1]+rz*u[2]+CG_HEIGHT;p[2]=-(rx*l[0]+ry*l[1]+rz*l[2]);
+  n[0]=nx*f[0]+ny*f[1]+nz*f[2];n[1]=nx*u[0]+ny*u[1]+nz*u[2];n[2]=-(nx*l[0]+ny*l[1]+nz*l[2]);
+ }
  // Velocity of a body point at offset r from the centre of mass.
  pointVelocity(r,out){
   const {f,j}=this.axes,wx=this.rollRate*f[0]+this.pitchRate*j[0],wy=this.rollRate*f[1]+this.pitchRate*j[1],wz=this.rollRate*f[2]+this.yaw;
@@ -429,7 +439,7 @@ export class TestCar {
   return 1+MASS*(tz*tz/YAW_INERTIA+pitch*pitch/PITCH_INERTIA+roll*roll/ROLL_INERTIA);
  }
  step(input,dt){
-  this.wallImpactSpeed=0;this.crashImpactSpeed=0;
+  this.wallImpactSpeed=0;this.crashImpactSpeed=0;this.blow.speed=0;
   // Scripts and other systems may place the car directly: seat it on the ground there.
   if(!(Math.hypot(this.x-this.stepX,this.y-this.stepY)<.5))this.settle();
   // Down on the ground under a bridge's deck (off the lap, where the city may be roamed): its plane is far overhead, not
@@ -585,14 +595,14 @@ export class TestCar {
     // By a gap opened to roam the wall has an end: a point past its back went round it; one nearer its end than its
     // face leaves through the end (toward the gap), so the car slides past the corner instead of jumping sideways.
     if(this.roam&&depth>0){const cap=this.roam.cap(q.s,qs);if(cap){if(depth>ROAM_BACK)continue;
-     if(cap.dist<depth){if(!(hit?.depth>=cap.dist))hit={depth:cap.dist,side:1,lx:-cap.dir*q.tx/n,ly:-cap.dir*q.ty/n,tx:q.lx/n,ty:q.ly/n};continue;}}}
-    if(depth>0&&(depth<5||crossed&&qs===side)&&!(hit?.depth>=depth))hit={depth,side:qs,lx:q.lx/n,ly:q.ly/n,tx:q.tx/n,ty:q.ty/n};
+     if(cap.dist<depth){if(!(hit?.depth>=cap.dist))hit={depth:cap.dist,side:1,lx:-cap.dir*q.tx/n,ly:-cap.dir*q.ty/n,tx:q.lx/n,ty:q.ly/n,fx,fy};continue;}}}
+    if(depth>0&&(depth<5||crossed&&qs===side)&&!(hit?.depth>=depth))hit={depth,side:qs,lx:q.lx/n,ly:q.ly/n,tx:q.tx/n,ty:q.ty/n,fx,fy};
    }
    if(!hit)break;
    const {depth,lx,ly,tx,ty}=hit,hs=hit.side;this.x-=lx*hs*depth;this.y-=ly*hs*depth;
    const outward=(this.vx*lx+this.vy*ly)*hs,tangent=this.vx*tx+this.vy*ty;
    if(outward>0){
-    this.wallImpactSpeed=Math.max(this.wallImpactSpeed,outward);
+    this.wallImpactSpeed=Math.max(this.wallImpactSpeed,outward);this.noteBlow(ch*hit.fx-sh*hit.fy,sh*hit.fx+ch*hit.fy,0,-lx*hs,-ly*hs,0,outward,tangent,'wall');
     const rebound=-outward*.22,slide=tangent*(1-Math.min(.18,outward*.006));
     this.vx=tx*slide+lx*hs*rebound;this.vy=ty*slide+ly*hs*rebound;
     this.yaw*=.65;
@@ -639,7 +649,7 @@ export class TestCar {
   this.x+=hit.nx*hit.depth;this.y+=hit.ny*hit.depth;
   const into=-(this.vx*hit.nx+this.vy*hit.ny);
   if(into>0){
-   this.wallImpactSpeed=Math.max(this.wallImpactSpeed,into);
+   this.wallImpactSpeed=Math.max(this.wallImpactSpeed,into);this.noteBlow(hit.rx,hit.ry,0,hit.nx,hit.ny,0,into,this.vx*hit.ny-this.vy*hit.nx,hit.end?'post':'wall');
    const keep=1-Math.min(.18,into*.006),tx=(this.vx+into*hit.nx)*keep,ty=(this.vy+into*hit.ny)*keep;
    this.vx=tx+hit.nx*into*.22;this.vy=ty+hit.ny*into*.22;this.yaw*=.65;
   }
@@ -750,7 +760,9 @@ export class TestCar {
    r[0]=F[0]*px+L[0]*py+U[0]*pz;r[1]=F[1]*px+L[1]*py+U[1]*pz;r[2]=F[2]*px+L[2]*py+U[2]*pz;
    const g=this.ground(this.x+r[0],this.y+r[1]),gx=g.gx??0,gy=g.gy??0,nz=1/Math.sqrt(1+gx*gx+gy*gy);
    q.n[0]=-gx*nz;q.n[1]=-gy*nz;q.n[2]=nz;q.depth=(g.z-this.z-r[2])*nz;q.normal=q.friction=0;
-   if(q.depth>0){any=true;this.pointVelocity(r,v);q.approach=v[0]*q.n[0]+v[1]*q.n[1]+v[2]*q.n[2];this.crashImpactSpeed=Math.max(this.crashImpactSpeed,-q.approach);}
+   if(q.depth>0){any=true;this.pointVelocity(r,v);q.approach=v[0]*q.n[0]+v[1]*q.n[1]+v[2]*q.n[2];this.crashImpactSpeed=Math.max(this.crashImpactSpeed,-q.approach);
+    // (the underbody, k<LOW_HULL, has no skin to dent)
+    if(k>=LOW_HULL&&-q.approach>this.blow.speed)this.noteBlow(r[0],r[1],r[2],q.n[0],q.n[1],q.n[2],-q.approach,Math.sqrt(Math.max(0,v[0]*v[0]+v[1]*v[1]+v[2]*v[2]-q.approach*q.approach)),'ground');}
   }
   this.hullContact=any;if(!any)return;
   // Sequential impulses: inelastic contact with a little bounce, Coulomb friction.
@@ -895,7 +907,7 @@ function barrierHit(car,barrier){
    // (Into a side wall up to 1.5 m, its block; a nose, a bar standing free inside the V, only by its skin on the car's
    // side: a corner swung past it is not pulled back through.)
    if(along<0||along>len)continue;const t=px*nx+py*ny;
-   if(t<w.half&&t>(w.ox||w.oy?-1.5:0)&&!(best?.depth>=w.half-t))best={depth:w.half-t,nx,ny};
+   if(t<w.half&&t>(w.ox||w.oy?-1.5:0)&&!(best?.depth>=w.half-t))best={depth:w.half-t,nx,ny,rx:ch*(fx+b.wallAhead)-sh*fy,ry:sh*(fx+b.wallAhead)+ch*fy};
   }
   // A free end (where the wall stops short of nothing) into the box: the two corners of its square end, out along the
   // box's nearer side. (The end as one point with the box grown by the wall's half thickness made a thick wall's end a
@@ -904,7 +916,7 @@ function barrierHit(car,barrier){
   for(const [free,ex,ey] of [[w.free1,w.x1,w.y1],[w.free2,w.x2,w.y2]])for(const across of free?[-w.half,w.half]:[]){
    const qx=ex-uy*across-cx,qy=ey+ux*across-cy,lx=qx*ch+qy*sh,ly=-qx*sh+qy*ch,pl=b.halfLength-Math.abs(lx),pw=b.halfWidth-Math.abs(ly);
    if(pl<=0||pw<=0)continue;const depth=Math.min(pl,pw),k=pl<pw?-Math.sign(lx)||1:-Math.sign(ly)||1;
-   if(!(best?.depth>=depth))best=pl<pw?{depth,nx:k*ch,ny:k*sh}:{depth,nx:-k*sh,ny:k*ch};
+   if(!(best?.depth>=depth))best=pl<pw?{depth,nx:k*ch,ny:k*sh,rx:qx+cx-car.x,ry:qy+cy-car.y,end:true}:{depth,nx:-k*sh,ny:k*ch,rx:qx+cx-car.x,ry:qy+cy-car.y,end:true};
   }
  }
  return best;
@@ -1018,7 +1030,7 @@ class RoamWorld{
    // The city's moving cars round it, boxes where they stand now (movers: city-traffic.js), on the car's own level.
    this.movers?.(cx,cy,R,near,car.z);
    if(!zone&&!near.length&&!walls)return impact;
-   let best=null;const take=(depth,nx,ny,px,py)=>{if(depth>1e-4&&!(best?.depth>=depth))best={depth,nx,ny,rx:px-car.x,ry:py-car.y};};
+   let best=null;const take=(depth,nx,ny,px,py,kind='wall')=>{if(depth>1e-4&&!(best?.depth>=depth))best={depth,nx,ny,rx:px-car.x,ry:py-car.y,kind};};
    // The body's outline, point by point (BODY_POINTS, as against the walls).
    for(const [u,w] of BODY_POINTS){
     const fx=b.wallAhead+u*hl,fy=w*hw,px=car.x+ch*fx-sh*fy,py=car.y+sh*fx+ch*fy;
@@ -1041,15 +1053,16 @@ class RoamWorld{
    // Corners and posts into the body: the facades' and curbs' corners, the walls' ends, the boxes' corners, the posts.
    const corner=(x,y,r)=>{
     const dx=x-cx,dy=y-cy,lx=dx*ch+dy*sh,ly=-dx*sh+dy*ch,qx=clamp(lx,-hl,hl),qy=clamp(ly,-hw,hw),ox=lx-qx,oy=ly-qy,d=Math.hypot(ox,oy);
-    if(d>0){if(d<r){const ux=ox/d,uy=oy/d;take(r-d,-(ux*ch-uy*sh),-(ux*sh+uy*ch),cx+qx*ch-qy*sh,cy+qx*sh+qy*ch);}return;}
+    if(d>0){if(d<r){const ux=ox/d,uy=oy/d;take(r-d,-(ux*ch-uy*sh),-(ux*sh+uy*ch),cx+qx*ch-qy*sh,cy+qx*sh+qy*ch,'post');}return;}
     const ex=hl-Math.abs(lx),ey=hw-Math.abs(ly);
-    if(ex<ey){const k=-(Math.sign(lx)||1);take(ex+r,k*ch,k*sh,x,y);}else{const k=-(Math.sign(ly)||1);take(ey+r,-k*sh,k*ch,x,y);}
+    if(ex<ey){const k=-(Math.sign(lx)||1);take(ex+r,k*ch,k*sh,x,y,'post');}else{const k=-(Math.sign(ly)||1);take(ey+r,-k*sh,k*ch,x,y,'post');}
    };
    for(const it of near){if(it.t===3)corner(it.x,it.y,0);else if(it.t===2)corner(it.x,it.y,it.r);else if(it.t===1)for(let k=0;k<4;k++)corner(it.xs[k],it.ys[k],0);}
    if(!best)break;
    const {depth,nx,ny,rx,ry}=best;car.x+=nx*depth;car.y+=ny*depth;
    car.updateAxes();const r=[rx,ry,-.1],v=car.pointVelocity(r,this.v),into=-(v[0]*nx+v[1]*ny);
    if(into>0){
+    car.noteBlow(rx,ry,0,nx,ny,0,into,v[1]*nx-v[0]*ny,best.kind);
     const j=(1+ROAM_BOUNCE)*into/car.inverseMass(r,nx,ny,0);car.impulse(r,nx*j,ny*j,0);
     car.pointVelocity(r,v);const tx=-ny,ty=nx,slide=v[0]*tx+v[1]*ty,f=Math.min(Math.abs(slide)/car.inverseMass(r,tx,ty,0),ROAM_SCRAPE*j)*Math.sign(slide);car.impulse(r,-tx*f,-ty*f,0);
     impact=Math.max(impact,into);

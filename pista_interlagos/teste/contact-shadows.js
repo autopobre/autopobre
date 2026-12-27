@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import {filmGrey} from './cinematic.js';
 import {spinBlurMaterial,spinBlur,blurArc,setTyreDetail,tyreInfo,BLUR_PROFILES,BLUR_TURN} from './car-wheels.js';
 // Every car sits on the ground: a soft dark footprint under the body, darkest where the tyres touch (the sun's
 // shadow map is coarse on phones and off on Baixo; SSAO only comes with Completo), and at speed a blurred disc
@@ -92,6 +93,46 @@ vec4 mv=modelViewMatrix*p;vDepth=-mv.z;mv.xyz*=1.-pull/max(length(mv.xyz),.5);gl
 // Black over the ground; the HDR target's alpha (its occlusion mask, cinematic.js) is left as it is.
 const fragmentShader=`uniform sampler2D map;uniform float strength;varying vec2 vUv;varying float vShade;varying float vDepth;
 void main(){gl_FragColor=vec4(0.,0.,0.,texture2D(map,vUv).r*vShade*strength*(1.-smoothstep(220.,380.,vDepth)));}`;
+// Where the level has no sun shadow map (Baixo), the shadow each car throws on the ground is worked out here: from every
+// point of the ground round it, a ray to the sun against the body's two boxes (the shell under the windows and the cabin,
+// CAST_BOXES: rear, front, half width, bottom, top, in the car's frame), the ink going by how much car the ray crosses, so
+// the edges come soft. One instanced draw for the whole field, over the few pixels the shadows cover: a car no longer
+// floats on an evenly lit road, and the shadow turns with the car and stretches at dusk as the map's do.
+export const CAST_BOXES=Object.freeze({opala:[[-2.3,2.36,.86,.19,.74],[-1.5,.5,.62,.7,1.29]],fusca:[[-1.7,1.92,.72,.12,.72],[-1.12,.62,.57,.68,1.38]]});
+export const CAST_LOOK={soft:.42,reach:4.5};
+// How dark: the share of the light on level ground that is the sun's; display: in the display's own scale (the Simples look
+// blends there, on a sunlit road already through the film's curve). ambient: what the sky and the ground give, in the sun's
+// units (weather.js ambient).
+const SUNLIT_ROAD=.25;
+export function castStrength(sunIntensity,up,ambient,display=true){const direct=Math.max(0,sunIntensity*up),share=direct/(direct+ambient+1e-6);return display?1-filmGrey(SUNLIT_ROAD*(1-share))/filmGrey(SUNLIT_ROAD):share;}
+const box4=(b,row)=>b.map(([a,c,w])=>`vec3(${a.toFixed(3)},${c.toFixed(3)},${w.toFixed(3)})`)[row],box2=(b,row)=>`vec2(${b[row][3].toFixed(3)},${b[row][4].toFixed(3)})`;
+// The sun's map, on the levels that have one (shareSunMap): a blank texel stands in for it on Baixo.
+const blank=new THREE.DepthTexture(1,1,THREE.UnsignedIntType);blank.compareFunction=THREE.LessEqualCompare;blank.minFilter=blank.magFilter=THREE.LinearFilter;blank.needsUpdate=true;
+const sunMap={sunMap:{value:blank},sunMatrix:{value:new THREE.Matrix4()},sunMapped:{value:0}};
+const castVertex=`uniform vec3 sun;varying vec3 vWorld;varying vec2 vGround;varying vec3 vSun;varying vec2 vCar;varying vec3 vPlan;varying float vDepth;
+void main(){vec3 f=vec3(1.,0.,0.),n=vec3(0.,1.,0.),s=vec3(0.,0.,1.);vec3 at=vec3(0.);vCar=vec2(0.);
+#ifdef USE_INSTANCING
+f=instanceMatrix[0].xyz;n=instanceMatrix[1].xyz;s=instanceMatrix[2].xyz;at=instanceMatrix[3].xyz;
+#endif
+#ifdef USE_INSTANCING_COLOR
+vCar=instanceColor.rg;
+#endif
+vSun=vec3(dot(sun,f),max(dot(sun,n),.12),dot(sun,s));
+vec4 box=vCar.y>.5?vec4(${CAST_BOXES.fusca[0].slice(0,3).map(v=>v.toFixed(3)).join()},1.4):vec4(${CAST_BOXES.opala[0].slice(0,3).map(v=>v.toFixed(3)).join()},1.3);
+vPlan=box.xyz;vec2 throwTo=clamp(-vSun.xz/vSun.y*box.w,-${CAST_LOOK.reach.toFixed(1)},${CAST_LOOK.reach.toFixed(1)}),low=min(vec2(box.x,-box.z),vec2(box.x,-box.z)+throwTo)-.05,high=max(vec2(box.y,box.z),vec2(box.y,box.z)+throwTo)+.05;
+vGround=mix(low,high,position.xz+.5);vWorld=at+f*vGround.x+s*vGround.y;vec4 mv=viewMatrix*vec4(vWorld,1.);vDepth=-mv.z;gl_Position=projectionMatrix*mv;}`;
+const castFragment=`uniform float strength;uniform sampler2DShadow sunMap;uniform mat4 sunMatrix;uniform float sunMapped;varying vec3 vWorld;varying vec2 vGround;varying vec3 vSun;varying vec2 vCar;varying vec3 vPlan;varying float vDepth;
+float crossed(vec3 plan,vec2 tall,vec3 d){vec3 o=vec3(vGround.x,0.,vGround.y),r=1./d,a=(vec3(plan.x,tall.x,-plan.z)-o)*r,b=(vec3(plan.y,tall.y,plan.z)-o)*r,lo=min(a,b),hi=max(a,b);
+ return min(min(hi.x,hi.y),hi.z)-max(max(lo.x,lo.y),lo.z);}
+void main(){vec3 d=normalize(vSun);d=mix(d,vec3(1e-3),vec3(lessThan(abs(d),vec3(1e-3))));bool fusca=vCar.y>.5;
+ float shell=crossed(fusca?${box4(CAST_BOXES.fusca,0)}:${box4(CAST_BOXES.opala,0)},fusca?${box2(CAST_BOXES.fusca,0)}:${box2(CAST_BOXES.opala,0)},d);
+ float cabin=crossed(fusca?${box4(CAST_BOXES.fusca,1)}:${box4(CAST_BOXES.opala,1)},fusca?${box2(CAST_BOXES.fusca,1)}:${box2(CAST_BOXES.opala,1)},d);
+ float ink=smoothstep(0.,${CAST_LOOK.soft.toFixed(2)},max(shell,cabin));
+ // A low sun's shadow, far longer than its quad, thins out before the edge.
+ ink*=1.-smoothstep(${(CAST_LOOK.reach*.55).toFixed(2)},${(CAST_LOOK.reach*.97).toFixed(2)},length(max(abs(vGround-vec2((vPlan.x+vPlan.y)*.5,0.))-vec2((vPlan.y-vPlan.x)*.5,vPlan.z),0.)));if(ink<.004)discard;
+ // In the shade already (a tree, the stand: the sun's own map) there is no sun left to take.
+ if(sunMapped>.5){vec3 at=(sunMatrix*vec4(vWorld,1.)).xyz;at.z-=.001;if(all(greaterThan(at,vec3(0.)))&&all(lessThan(at,vec3(1.))))ink*=textureLod(sunMap,at,0.);}
+ gl_FragColor=vec4(0.,0.,0.,ink*vCar.x*strength*(1.-smoothstep(220.,380.,vDepth)));}`;
 const keepAlpha={blending:THREE.CustomBlending,blendSrc:THREE.SrcAlphaFactor,blendDst:THREE.OneMinusSrcAlphaFactor,blendSrcAlpha:THREE.ZeroFactor,blendDstAlpha:THREE.OneFactor};
 const f=new THREE.Vector3(),n=new THREE.Vector3(),side=new THREE.Vector3(),at=new THREE.Vector3(),m=new THREE.Matrix4();
 const axle=new THREE.Vector3(),hub=new THREE.Vector3(),e1=new THREE.Vector3(),e2=new THREE.Vector3();
@@ -106,7 +147,9 @@ export class CarContact {
   // Drawn first among the see-through things: under the skid marks' and smoke's, the car glass after.
   this.shadows=mesh(contactGeometry(),material,capacity,'Sombras_de_contato',-2);
   this.discs=mesh(new THREE.CircleGeometry(1,48),spinBlurMaterial(),capacity*4,'Rodas_borradas',-1);this.discs.receiveShadow=true;
-  this.root=new THREE.Group();this.root.name='Contato_com_o_chao';this.root.add(this.shadows,this.discs);
+  const thrown=new THREE.ShaderMaterial({name:'Sombra_do_sol_no_chao',vertexShader:castVertex,fragmentShader:castFragment,uniforms:{sun:{value:new THREE.Vector3(0,1,0)},strength:{value:0},...sunMap},side:THREE.DoubleSide,transparent:true,depthWrite:false,polygonOffset:true,polygonOffsetFactor:-1,polygonOffsetUnits:-4,...keepAlpha});
+  this.casts=mesh(new THREE.PlaneGeometry(1,1).rotateX(-Math.PI/2),thrown,capacity,'Sombras_do_sol_no_chao',-3);this.casts.visible=false;
+  this.root=new THREE.Group();this.root.name='Contato_com_o_chao';this.root.add(this.shadows,this.discs,this.casts);
   this.strength=.8;this.blur=.92;this.player=null;this.filled=false;
  }
  fill(){
@@ -116,14 +159,24 @@ export class CarContact {
   u.value.dispose();u.value=map;
  }
  // The Gráficos values in force (main.js applyGraphics): uniforms only, no new program.
- setQuality(values){this.strength=contactStrength(values);this.blur=BLUR_LEVELS[values.speedEffects]??BLUR_LEVELS.media;this.shadows.material.uniforms.strength.value=this.strength;}
- // Each frame from nothing: the player's car first, then the rivals as they are posed.
- begin(){this.shadows.count=this.discs.count=0;this.player=null;}
+ setQuality(values){this.strength=contactStrength(values);this.blur=BLUR_LEVELS[values.speedEffects]??BLUR_LEVELS.media;this.shadows.material.uniforms.strength.value=this.strength;this.display=values.post==='off';this.throwing(values.shadows==='off');this.setSun();}
+ // The cars' thrown shadows in or out (main.js: with no sun map, or with one kept still, that the cars are not in:
+ // shadow, the sun's LightShadow).
+ throwing(on,shadow=null){this.casts.visible=on;const map=on?shadow?.map?.depthTexture:null;sunMap.sunMapped.value=map?1:0;sunMap.sunMap.value=map??blank;if(map)sunMap.sunMatrix.value=shadow.matrix;}
+ // The light of the weather in force (main.js applyWeather): where the sun stands, how much of the ground's light is its.
+ setSun(direction=null,intensity=0,ambient=0){
+  if(direction)this.light={direction:direction.clone().normalize(),intensity,ambient};if(!this.light)return;const u=this.casts.material.uniforms,l=this.light;
+  u.sun.value.copy(l.direction);u.strength.value=castStrength(l.intensity,l.direction.y,l.ambient,this.display);
+ }
+ // Each frame from nothing: the player's car first, then the rivals as they are posed. eye, fov: the camera's, as the
+ // last picture was taken (copied: the camera may move before the rivals are posed, or after, an opening shot's): a car
+ // so far off that the dark under it is a line on the road loses it (each one's grid is three thousand triangles).
+ begin(eye=null,fov=62){this.shadows.count=this.discs.count=this.casts.count=0;this.player=null;this.eye=eye?(this.eyeAt??=new THREE.Vector3()).copy(eye):null;this.zoom=Math.tan(fov*Math.PI/360)/.6;}
  // A car as drawn. obj: its root, at the ground under the centre of mass when on its wheels (the physics pose);
  // c: its physics (TestCar: surface under it, heading, upright, speeds); shape: 'opala' or 'fusca'; wheels: its
  // pivots ({obj}, front ones named Dianteira) when they show close up, else null (the distant model).
  car(obj,c,shape='opala',wheels=null){
-  const s=c?.surface,k=this.shadows.count,first=!this.player;if(!s||k>=this.shadows.instanceMatrix.count)return;
+  const s=c?.surface,k=this.shadows.count,first=!this.player;if(!s||Math.max(k,this.casts.count)>=this.shadows.instanceMatrix.count)return;
   if(!this.filled)this.fill();
   const S=CONTACT_SHAPES[shape]??CONTACT_SHAPES.opala,q=contactQuad(S),gx=s.gx??0,gy=s.gy??0,p=obj.position;
   // The ground under the drawn car (the slope carries it from the physics step's point), its normal and the
@@ -132,13 +185,15 @@ export class CarContact {
   n.set(-gx,1,gy).normalize();f.set(1,0,0).applyQuaternion(obj.quaternion).addScaledVector(n,-f.dot(n));
   if(f.lengthSq()<1e-4)f.set(Math.cos(c.heading),0,-Math.sin(c.heading)).addScaledVector(n,-f.dot(n));
   f.normalize();side.crossVectors(f,n);
-  const shade=contactFade(height,c.upright??1),spread=1+.45*clamp(height,0,1.5);
-  if(shade>.005){
+  const shade=contactFade(height,c.upright??1),under=shade*(first||!this.eye?1:1-smooth(150,220,this.eye.distanceTo(p)*this.zoom)),spread=1+.45*clamp(height,0,1.5);
+  if(under>.005){
    at.set(p.x,ground,p.z).addScaledVector(f,q.center).addScaledVector(n,CONTACT_LIFT);
    m.set(f.x*q.length*spread,n.x,side.x*q.width*spread,at.x, f.y*q.length*spread,n.y,side.y*q.width*spread,at.y, f.z*q.length*spread,n.z,side.z*q.width*spread,at.z, 0,0,0,1);
-   this.shadows.setMatrixAt(k,m);this.shadows.instanceColor.setXYZ(k,shade,S.row,S.pull);this.shadows.count=k+1;
+   this.shadows.setMatrixAt(k,m);this.shadows.instanceColor.setXYZ(k,under,S.row,S.pull);this.shadows.count=k+1;
    this.shadows.instanceMatrix.needsUpdate=this.shadows.instanceColor.needsUpdate=true;
   }
+  // (the shadow the sun throws keeps to any distance: longer than the car, and two triangles)
+  if(this.casts.visible&&shade>.005){const t=this.casts,i=t.count;at.set(p.x,ground,p.z).addScaledVector(n,CONTACT_LIFT);m.makeBasis(f,n,side).setPosition(at);t.setMatrixAt(i,m);t.instanceColor.setXYZ(i,shade,S.row,0);t.count=i+1;t.instanceMatrix.needsUpdate=t.instanceColor.needsUpdate=true;}
   // The first car of the frame is the player's (begin): what the checks read of it.
   if(first)this.player={shape,height:+height.toFixed(3),shade:+shade.toFixed(3),discs:0,blur:0};
   if(!wheels?.length||!this.blur)return;
@@ -161,7 +216,7 @@ export class CarContact {
    if(first){this.player.discs++;this.player.blur=+Math.max(this.player.blur,amount).toFixed(3);}
   }
  }
- info(){return {shadows:this.shadows.count,discs:this.discs.count,strength:this.strength,blur:this.blur,player:this.player&&{...this.player},capacity:this.shadows.instanceMatrix.count};}
+ info(){return {shadows:this.shadows.count,discs:this.discs.count,casts:this.casts.visible?this.casts.count:0,castStrength:+this.casts.material.uniforms.strength.value.toFixed(3),strength:this.strength,blur:this.blur,player:this.player&&{...this.player},capacity:this.shadows.instanceMatrix.count};}
 }
 // One for the game: main.js hangs it under carRoot and places the player's car, immersive-visuals.js the rivals.
 export const carContact=new CarContact();

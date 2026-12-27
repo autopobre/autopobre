@@ -1,17 +1,25 @@
 Texturas do terreno — Poly Haven, licença CC0 1.0 (domínio público)
 https://polyhaven.com/license
 
-grama_diff_v1.jpg, grama_nor_gl_v1.jpg — Leafy Grass
-https://polyhaven.com/a/leafy_grass
-mato_diff_v1.jpg — Grass Ground
-https://polyhaven.com/a/grass_ground
+chao_cor_v1.webp, chao_relevo_v1.jpg — three layers packed by scripts/gerar_chao.py
+  earth: Dry Ground Rocks (Rob Tuytel) — https://polyhaven.com/a/dry_ground_rocks
+  dry grass: Withered Grass (Charlotte Baglioni) — https://polyhaven.com/a/withered_grass
+  green grass: Grass 004 — ambientCG (https://ambientcg.com/view?id=Grass004), CC0 1.0
+capim_v1.webp — cards of the 3D grass, drawn by scripts/gerar_capim.py from the models
+  by Rico Cilliers and Rob Tuytel / Poly Haven, CC0 1.0:
+  https://polyhaven.com/a/grass_medium_01, https://polyhaven.com/a/grass_medium_02
+  https://polyhaven.com/a/grass_bermuda_01, https://polyhaven.com/a/weed_plant_02
 brita_diff_v1.jpg — Gravel Floor 03
 https://polyhaven.com/a/gravel_floor_03
 concreto_diff_v1.jpg — Concrete Floor 01
 https://polyhaven.com/a/concrete_floor_01
 
-Mapas de 1024 x 1024 baixados dos arquivos oficiais do Poly Haven e
-recomprimidos em JPEG para a versão web. O shader do terreno escolhe a
+Mapas baixados dos arquivos oficiais do Poly Haven e do ambientCG e
+recomprimidos para a versão web. O shader do terreno escolhe a
 textura a partir das cores da ortofoto GeoSampa 2020 (mata, gramado,
 pavimento, telhados) e da distância até a pista; é uma interpretação
 visual para o jogo, não um levantamento do uso do solo.
+concreto_parede_v1.jpg — Concrete Wall 009 (Charlotte Baglioni)
+  https://polyhaven.com/a/concrete_wall_009 (only its grey detail: scripts/gerar_concreto_parede.py)
+torcida_v1.webp, torcida_camisas_v1.webp — pessoas inventadas, geradas por IA (geracoes_jogo/v09_torcida,
+  scripts/gerar_torcida.py)

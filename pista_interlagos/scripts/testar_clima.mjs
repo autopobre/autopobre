@@ -1,7 +1,7 @@
 import fs from 'node:fs';
 import assert from 'node:assert/strict';
 import * as THREE from '../teste/node_modules/three/build/three.module.js';
-import {weatherProfile,weatherCaption,timeOfDay,rainLevel,TIMES_OF_DAY,RAIN_LEVELS,TIME_PROFILES,skyDirection,TIME_CHOICES,RAIN_CHOICES,RANDOM_WEATHER,timeChoice,rainChoice,drawWeather,chosenWeather,rainOdds,rainFor,raceMonth,PLAIN_RAIN_ODDS,nextTimeOfDay,nextRainLevel,weatherName} from '../teste/weather.js';
+import {weatherProfile,weatherCaption,timeOfDay,rainLevel,TIMES_OF_DAY,RAIN_LEVELS,TIME_PROFILES,skyDirection,TIME_CHOICES,RAIN_CHOICES,RANDOM_WEATHER,timeChoice,rainChoice,drawWeather,chosenWeather,rainOdds,rainFor,raceMonth,PLAIN_RAIN_ODDS,nextTimeOfDay,nextRainLevel,weatherName,SKIES,DAY_SKIES,skyFor} from '../teste/weather.js';
 import {SUN_DIRECTION} from '../teste/sky.js';
 import {RAIN_CLIMATE} from '../teste/rain-climate.js';
 import {CIRCUITS,placeOf} from '../teste/circuits.js';
@@ -13,19 +13,22 @@ import {createFloodlights,FLOOD} from '../teste/floodlights.js';
 import {TestCar} from '../teste/physics.js';
 import {RaceField} from '../teste/race-field.js';
 
-// The weather (weather.js): the clear day is the game as it was before (sky.js, main.js sun and fill, cinematic.js LOOK).
+// The weather (weather.js): the clear day is set by a grey card in the sun, neutral, under the photographed sky (sky.js).
 const day=weatherProfile();
 assert.equal(day.time,'dia');assert.equal(day.rain,'seco');
 assert.ok(new THREE.Vector3(...day.sun.direction).normalize().distanceTo(SUN_DIRECTION)<1e-6,'the day keeps the old sun');
-assert.deepEqual([day.sun.color,day.sun.intensity,day.fill.sky,day.fill.ground,day.fill.intensity,day.environment,day.exposure],['#fff1e2',7,'#c4d8f2','#4c4a38',.45,1,.78]);
-assert.deepEqual(day.sky.zenith,[.07,.22,.54]);assert.deepEqual(day.sky.horizon,[.53,.645,.8]);assert.deepEqual(day.fog.color,day.sky.horizon);
-assert.deepEqual(day.look,{},'the film look stays LOOK by day');
+assert.deepEqual([day.sun.color,day.sun.intensity,day.fill.sky,day.fill.ground,day.fill.intensity,day.environment,day.exposure],['#fffaf4',7.6,'#cfdaea','#4b4945',.25,1,1]);
+assert.deepEqual(day.look,{hazeColor:day.sky.horizon,hazeSun:SKIES[day.sky.photo].sunward},'by day only the haze is the sky\'s, the film look stays LOOK');
+{const rgb=[1,3,5].map(i=>parseInt(day.sun.color.slice(i,i+2),16));assert.ok(Math.max(...rgb)-Math.min(...rgb)<=14,'a sun near white: warmer, the grey card and the asphalt came out brown');}
 assert.deepEqual([day.grip,day.wetness,day.drops,day.spray,day.ambient,day.lights,day.fog.reach],[1,0,0,0,1,false,1]);
 // Unknown values fall back to day and dry; every pair has a full profile.
 assert.equal(timeOfDay('madrugada'),'dia');assert.equal(rainLevel('neve'),'seco');
 for(const [t] of TIMES_OF_DAY)for(const [r] of RAIN_LEVELS){
  const p=weatherProfile(t,r);
- for(const k of ['zenith','horizon','ground','cloudShade','cloudLit','cirrus','aureole','silver','disc','sunset','city'])assert.equal(p.sky[k].length,3,`${t}/${r} sky.${k}`);
+ for(const k of ['horizon','ground','cloudShade','cloudLit','cirrus','silver','disc','sunset','city','tint','low'])assert.equal(p.sky[k].length,3,`${t}/${r} sky.${k}`);
+ for(const k of ['horizon','zenith','glow'])assert.equal(p.sky.air[k].length,3,`${t}/${r} sky.air.${k}`);
+ assert.ok(SKIES[p.sky.photo]&&p.sky.scale>0&&p.sky.fillGain>0,`${t}/${r} has a photographed sky`);
+ assert.deepEqual(p.fog.color,p.sky.horizon,`${t}/${r}: the fog ends in the picture's own horizon`);assert.deepEqual(p.look.hazeColor,p.sky.horizon);
  assert.ok(p.sun.intensity>0&&p.fill.intensity>0&&p.fog.reach>0&&p.fog.reach<=1,`${t}/${r} light and fog`);
  assert.ok(Object.keys(p.look).every(k=>Object.hasOwn(LOOK,k)),`${t}/${r} changes only LOOK's keys`);
  // Dry dusk is still daylight: the cars light up only at night and in the rain (the team's call, 10-15).
@@ -37,6 +40,20 @@ assert.ok(dusk.sun.direction[1]<.2&&dusk.sun.direction[1]>.05,'the dusk sun stan
 assert.ok(night.sun.intensity<dusk.sun.intensity&&dusk.sun.intensity<day.sun.intensity,'night < dusk < day');
 assert.ok(night.ambient<dusk.ambient&&dusk.ambient<day.ambient);
 assert.ok(night.sky.stars>0&&day.sky.stars===0&&dusk.sky.stars===0,'stars only at night');
+// The skies: every picture on disk in its two sizes and in the published list, light enough (the player downloads one);
+// two by day, chosen by the place and always the same there, neighbours in circuits.js apart; one overcast in the rain.
+{const list=fs.readFileSync(new URL('./publicacao.py',import.meta.url),'utf8');let total=0;
+ for(const name of Object.keys(SKIES))for(const size of ['4k','2k']){const file=new URL(`../teste/assets/ceu/${name}_${size}.jpg`,import.meta.url),bytes=fs.statSync(file).size;total+=bytes;
+  assert.ok(bytes<(size==='4k'?320:110)*1024,`${name}_${size}: ${bytes} bytes`);assert.ok(list.includes(`'ceu/${name}_${size}.jpg'`),`${name}_${size} is published`);}
+ assert.ok(total<2.5*1024*1024,'all the skies under 2.5 MB');assert.ok(list.includes("'ceu/creditos.txt'"));
+ const credits=fs.readFileSync(new URL('../teste/assets/ceu/creditos.txt',import.meta.url),'utf8');for(const name of Object.keys(SKIES))assert.ok(credits.includes(name+' —'),`${name} is credited`);
+ const places=Object.keys(CIRCUITS).filter(id=>!CIRCUITS[id].variantOf),seen=places.map(id=>skyFor('dia','seco',id));
+ assert.deepEqual([...new Set(seen)].sort(),[...DAY_SKIES].sort(),'both day skies are used');assert.ok(seen.every((s,i)=>!i||s!==seen[i-1]),'neighbouring circuits race under different ones');
+ for(const id of Object.keys(CIRCUITS)){assert.equal(skyFor('dia','seco',id),skyFor('dia','seco',placeOf(id)),`${id}: its place's sky`);assert.equal(weatherProfile('dia','seco',id).sky.photo,skyFor('dia','seco',id));}
+ assert.ok(DAY_SKIES.includes(skyFor('dia','seco','lugar_nenhum'))&&DAY_SKIES.includes(skyFor('dia','seco')),'an unknown place has one too');
+ assert.deepEqual([skyFor('fim_de_tarde','seco'),skyFor('noite','seco'),skyFor('dia','chuva'),skyFor('noite','garoa')],['tarde','noite','encoberto','encoberto']);
+ // (the wet sky has no disc and no stars: no sun shines through the overcast)
+ for(const [t] of TIMES_OF_DAY)for(const r of ['garoa','chuva'])assert.deepEqual([weatherProfile(t,r).sky.disc,weatherProfile(t,r).sky.stars],[[0,0,0],0]);}
 const garoa=weatherProfile('dia','garoa'),chuva=weatherProfile('dia','chuva');
 assert.ok(chuva.grip<garoa.grip&&garoa.grip<1&&chuva.grip>=.7,'rain costs grip, the downpour more');
 assert.ok(chuva.wetness===1&&garoa.wetness>0&&garoa.wetness<1&&chuva.drops>garoa.drops);
@@ -153,6 +170,10 @@ assert.ok(SPLASH.count>0&&SPLASH.box<20,'splashes only round the eye');
  fl.setLevel(0);assert.ok(fl.lamps.every(l=>l.strength===0));fl.setLevel(1);assert.ok(fl.lamps.every(l=>l.strength===FLOOD.strength));
  const eye=fl.lamps[3].pos.clone().setY(fl.lamps[3].pos.y-8);const n=updateRoadLamps([],eye,24,1,fl.lamps,FLOOD.slots);
  assert.equal(n,FLOOD.slots,'the masts nearest the eye take their places');assert.ok(ROAD_LAMPS.roadLampDir.value[0].w<0,'a cone straight down');
+ // Baixo's three places: the masts leave one to the player's own headlights, however near they stand.
+ const own=new THREE.Object3D();own.position.copy(eye).setY(eye.y-1);own.updateMatrixWorld();
+ assert.equal(updateRoadLamps([{obj:own,set:'milha',head:1,tail:1,own:true}],eye,3,1,fl.lamps,FLOOD.slots),3);
+ assert.deepEqual(ROAD_LAMPS.roadLampDir.value.slice(0,3).map(d=>d.w<0),[true,true,false],'two masts and the player\'s beam');
  assert.equal(createFloodlights({meta:{}}),null,'no surveyed pit lane, no masts');}
 
 // The grip: braking from 100 km/h takes longer on the wet track, by about the tyres' loss.
@@ -181,4 +202,4 @@ assert.ok(Number.isFinite(dryLap.best)&&Number.isFinite(wetLap.best),'both laps 
 assert.ok(wetLap.best>dryLap.best*1.04&&wetLap.best<dryLap.best*1.25,`the recon lap: ${dryLap.best.toFixed(2)} s dry, ${wetLap.best.toFixed(2)} s in the rain`);
 assert.ok(wetLap.off<.01&&wetLap.walls===0,'in the rain it stays on the asphalt and off the walls');
 assert.ok(!Number.isFinite(dryLap.rivalBest)||wetLap.rivalBest>dryLap.rivalBest,'the rivals are slower in the rain too');
-console.log(`Weather passed: day unchanged, ${TIMES_OF_DAY.length}×${RAIN_LEVELS.length} profiles, beam, lamps, rain and spray; braking ${dry.toFixed(1)}→${wet.toFixed(1)} m, recon lap ${dryLap.best.toFixed(2)}→${wetLap.best.toFixed(2)} s (rivals ${dryLap.rivalBest.toFixed(2)}→${wetLap.rivalBest.toFixed(2)} s).`);
+console.log(`Weather passed: a neutral day, the photographed skies, ${TIMES_OF_DAY.length}×${RAIN_LEVELS.length} profiles, beam, lamps, rain and spray; braking ${dry.toFixed(1)}→${wet.toFixed(1)} m, recon lap ${dryLap.best.toFixed(2)}→${wetLap.best.toFixed(2)} s (rivals ${dryLap.rivalBest.toFixed(2)}→${wetLap.rivalBest.toFixed(2)} s).`);

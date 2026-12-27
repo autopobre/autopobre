@@ -31,13 +31,10 @@ for(const quality of ['ultra','baixo','medio','alto','baixo','ultra']){
  assert.equal(mat.defines.ROAD_DETAIL,detail.shader);
  assert.equal(mat.defines.STANDARD,'','preserve Three standard-material shader define');
  assert.equal(pitMaterial.defines.ROAD_DETAIL,detail.shader,'pit-lane clone follows every live quality switch');
- assert.equal(pitMaterial.normalMap,mat.normalMap,'pit-lane clone detaches and restores normal maps with the road');
- assert.equal(pitMaterial.roughnessMap,mat.roughnessMap);
  assert.equal(pitMaterial.onBeforeCompile,mat.onBeforeCompile);
  assert.equal(mat.map.anisotropy,Math.min(detail.anisotropy,8),'anisotropy respects GPU limits');
- assert.equal(Boolean(mat.normalMap),detail.shader>0,'low quality eliminates normal-map sampling');
- assert.equal(Boolean(mat.roughnessMap),detail.shader>0,'low quality eliminates roughness-map sampling');
- assert(mat.detailNormalMap?.isTexture&&mat.detailRoughnessMap?.isTexture,'detached maps remain owned for disposal');
+ assert(mat.map.isTexture&&!mat.normalMap&&!mat.roughnessMap,'one packed map: stones, slopes and polish from the same lookups');
+ assert.equal(pitMaterial.map,mat.map,'the pit lane is the same asphalt');
  assert.equal(reflector.count,Math.ceil(fullCount*detail.reflectors));
  assert.equal(reflector.visible,detail.reflectors>0);
  assert.deepEqual(Array.from(rails.rails.geometry.attributes.position.array),railPositions,'quality never changes collision rail geometry');
@@ -45,13 +42,32 @@ for(const quality of ['ultra','baixo','medio','alto','baixo','ultra']){
  mat.onBeforeCompile(shader);
  assert(shader.vertexShader.includes('attribute vec4 roadData;'));
  assert(shader.fragmentShader.includes('#if ROAD_DETAIL > 1'),'expensive marks are compiled out on modest GPUs');
- assert.equal(shader.uniforms.grainAnisotropy.value,Math.min(detail.anisotropy,8));
+ assert(shader.fragmentShader.includes('#if ROAD_DETAIL > 0'),'and the relief on the lowest');
+ assert.equal(shader.uniforms.roadAnisotropy.value,Math.min(detail.anisotropy,8));assert.equal(shader.uniforms.roadBump.value,detail.normal);
+ assert(shader.uniforms.groundNoiseMap.value.isTexture,'the shared noise tile');
+ assert(shader.fragmentShader.indexOf('uniform sampler2D map;')<0&&shader.fragmentShader.indexOf('#include <map_pars_fragment>')<shader.fragmentShader.indexOf('vec3 stonesAt('),'the stones are read after the map is declared');
  assert(!shader.fragmentShader.includes('#include <normal_fragment_maps>'),'normal shader hook remains valid for this Three version');
  assert(!shader.fragmentShader.includes('#include <roughnessmap_fragment>'),'roughness shader hook remains valid for this Three version');
  for(const mesh of curbs.children){
   assert.equal(Boolean(mesh.material.normalMap),detail.shader>0);
   assert.equal(Boolean(mesh.material.roughnessMap),detail.shader>0);
  }
+}
+
+// Weathered zinc is a pale grey: never darker than the posts behind it.
+{const posts=rails.root.getObjectByName('Postes_guardrail').material,rail=rails.rails.material;assert(rail.color.r*(1-rail.metalness)>posts.color.r*(1-posts.metalness)*1.5,'the beam stays lighter than its posts, in the shade too');}
+// The paving nobody races on: the road's stones, no texture read on the light builds; it follows the quality switches.
+{
+ const apron=surface.apronMaterial();assert.equal(apron.map,surface.material.map);assert.equal(apron.defines.ROAD_DETAIL,TRACK_DETAIL.ultra.shader);
+ surface.setQuality('baixo');assert.equal(apron.defines.ROAD_DETAIL,0);surface.setQuality('ultra');
+ const shader={vertexShader:THREE.ShaderLib.standard.vertexShader,fragmentShader:THREE.ShaderLib.standard.fragmentShader,uniforms:{}};apron.onBeforeCompile(shader);
+ const light=shader.fragmentShader.split('#if ROAD_DETAIL > 1')[1].split('#else')[1].split('#endif')[0];assert(!light.includes('texture'),'the light builds read no texture for it');
+ assert(!shader.fragmentShader.includes('#include <map_fragment>')&&shader.uniforms.roadWetness);apron.dispose();
+}
+// Curvelo's service lane over the lap: only its asphalt carries the lines that make them one road.
+{
+ const fragment=async id=>{THREE.TextureLoader.prototype.loadAsync=async()=>new THREE.Texture();try{const s=await createTrackSurface({capabilities:{getMaxAnisotropy:()=>8}},{...data,meta:{...data.meta,id}},{quality:'baixo'}),shader={vertexShader:THREE.ShaderLib.standard.vertexShader,fragmentShader:THREE.ShaderLib.standard.fragmentShader,uniforms:{}};s.material.onBeforeCompile(shader);s.material.dispose();return shader.fragmentShader;}finally{THREE.TextureLoader.prototype.loadAsync=original;}};
+ assert((await fragment('curvelo')).includes('*(1.0-roadBeside)'));assert(!(await fragment('interlagos')).includes('roadBeside'),'no other circuit pays for it');
 }
 
 // A road triangle crosses s=0: surface detail must stay continuous instead of

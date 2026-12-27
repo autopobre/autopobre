@@ -5,7 +5,7 @@ import {canvasTexture} from './pit-textures.js';
 import {createPeople} from './pit-crew.js';
 import {billboardSpots} from './track-surface.js';
 import {marshalSpots,towerSpots} from './trackside.js';
-import {flagSpots,FLAG_WIND} from './trackside-flags.js';
+import {flagSpots} from './trackside-flags.js';
 
 // Florianópolis' seafront round the street circuit (Floripa, data.scenery.city.coast and .piers, gerar_cidade_floripa.py):
 // the start of the Beira-Mar Norte past the Forte de Santana, the Av. Osvaldo Rodrigues Cabral shore down to the Aterro
@@ -23,8 +23,8 @@ import {flagSpots,FLAG_WIND} from './trackside-flags.js';
 //   railings, and fishing from the rocks and the piers.
 // The coast comes as OSM coastline pieces (land on the left); they are joined, resampled every metre and each station
 // finds the real waterline and the edge of the land in the visible ground along its normal. Static things are merged by
-// stretch of shore (six meshes, one material: vertex colours, flat facets, procedural granite / planks / bark in the
-// shader, palm sway and lamp glow by vertex); moving people are one instanced mesh animated in its vertex shader, the
+// stretch of shore (six meshes, one material: vertex colours, flat facets, procedural granite and planks in the
+// shader, lamp glow by vertex); the palms are the landscape's trees (main.js plants `trees`); moving people are one instanced mesh animated in its vertex shader, the
 // boats another; the idle people are pit-crew.js crowds. Nothing stands on the track's corridor, beside the bridge
 // decks (sceneryBands 'ponte'), on the stands, the trackside furniture, the landmarks or the buildings.
 
@@ -36,8 +36,7 @@ const clamp=(x,a,b)=>Math.max(a,Math.min(b,x));
 const TAU=Math.PI*2;
 
 // --- Geometry gathered per stretch, in track coordinates (x east, y north, z up), stored in three's axes.
-// extra = [sway amplitude (m), sway phase, glow (lit at night), surface: 1 granite, 2 planks (axis angle in phase),
-// 3 palm bark rings, 4 concrete].
+// extra = [unused, the planks' axis angle, glow (lit at night), surface: 1 granite, 2 planks, 4 concrete].
 const E0=[0,0,0,0],ROCK=[0,0,0,1],CONC=[0,0,0,4],GLOW=[0,0,1,0];
 const plank=angle=>[0,angle,0,2];
 const PLAIN=[.125,.9375];
@@ -93,19 +92,14 @@ class Geo{
 
 // --- One material for everything that stands still. Flat facets (shading from the screen-space derivatives: rocks
 // read as cut granite, fronds light from whichever side is seen); the surfaces come from the shader by world position,
-// so nothing tiles: granite grain, planks across a deck's axis, the leaf-scar rings of a coconut trunk, mottled
-// concrete. The splash zone darkens and turns glossy toward the water line; palms sway, lamps glow at night.
+// so nothing tiles: granite grain, planks across a deck's axis, mottled concrete. The splash zone darkens and turns glossy
+// toward the water line; lamps glow at night.
 function staticMaterial(atlas,U,level){
  const m=new THREE.MeshStandardMaterial({name:'Beira_mar',vertexColors:true,map:atlas,roughness:.86,metalness:0,flatShading:true,side:THREE.DoubleSide});
- const wx=FLAG_WIND[0].toFixed(3),wz=(-FLAG_WIND[1]).toFixed(3);
  m.onBeforeCompile=shader=>{
   Object.assign(shader.uniforms,U);
   shader.vertexShader=shader.vertexShader.replace('#include <common>',`#include <common>
-attribute vec4 extra;uniform float bmTime;varying vec4 vBm;varying vec3 vBmWorld;`).replace('#include <begin_vertex>',`#include <begin_vertex>
-// The sea breeze: a slow lean and a quicker flutter, each palm on its own phase and each frond a beat of its own from
-// where it points.
-if(extra.x>0.){float fl=extra.y+dot(position.xz,vec2(.37,.61));float s=sin(bmTime*1.05+extra.y)*.6+sin(bmTime*2.4+fl*1.7)*.4;
- transformed.x+=${wx}*extra.x*s;transformed.z+=${wz}*extra.x*s;transformed.y-=abs(s)*extra.x*.12;}
+attribute vec4 extra;varying vec4 vBm;varying vec3 vBmWorld;`).replace('#include <begin_vertex>',`#include <begin_vertex>
 vBm=extra;`).replace('#include <worldpos_vertex>',`#include <worldpos_vertex>
 vBmWorld=(modelMatrix*vec4(transformed,1.)).xyz;`);
   shader.fragmentShader=shader.fragmentShader.replace('#include <common>',`#include <common>
@@ -120,7 +114,6 @@ if(bmKind>.5){
   float b=floor(u),f=fract(u);bmFade=clamp(fwidth(u)*1.2,0.,1.);float seg=floor(v/2.6+bmHash(vec3(b,1.,2.))*3.);
   float tone=.78+.36*bmHash(vec3(b,seg,3.)),gap=smoothstep(0.,.1,f)*smoothstep(1.,.9,f);
   diffuseColor.rgb*=mix(tone*mix(.32,1.,gap),.92,bmFade);}
- else if(bmKind<3.5){float r=vBmWorld.y/.075;bmFade=clamp(fwidth(r),0.,1.);diffuseColor.rgb*=mix(.7+.32*smoothstep(.1,.65,fract(r)),.88,bmFade);}
  else{vec3 c=vBmWorld*2.7;bmFade=clamp(length(fwidth(c))*.6,0.,1.);diffuseColor.rgb*=mix(.9+.14*bmHash(floor(c)),1.,bmFade);}
 }
 // Wetted by the tide and the chop: darker toward the water line.
@@ -128,7 +121,7 @@ float bmWet=1.-smoothstep(${(level+.04).toFixed(2)},${(level+.6).toFixed(2)},vBm
 roughnessFactor=mix(roughnessFactor,.28,bmWet);`).replace('#include <emissivemap_fragment>',`#include <emissivemap_fragment>
 totalEmissiveRadiance+=diffuseColor.rgb*vBm.z*bmNight*7.;`);
  };
- m.customProgramCacheKey=()=>'beira-mar-v1';
+ m.customProgramCacheKey=()=>'beira-mar-v2';
  return m;
 }
 
@@ -245,54 +238,22 @@ const STYLES={
  continental:{edge:'meiofio',rail:'branco',lamp:'escuro',lampGap:[24,30],rock:[.8,1.55],palms:[['coqueiro',.85],['jeriva',.15]],palmGap:[7,13],benches:.9,kiosks:2,gyms:1,decks:2},
 };
 
-// --- Palms, each built whole (no two alike): height, lean, crown, frond age and colour, sway amplitude and phase.
-const PALMS={
- coqueiro:{h:[6,12.5],lean:[.3,2.6],radius:t=>.2*(1-.38*t)+.07*Math.max(0,.15-t)/.15,segs:8,fronds:[14,18],el:[1,-.6],len:[3.3,4.5],droop:1.25,width:.6,
-  green:[lin(0x4f7228),lin(0x8f9038)],bark:lin(0x857a6b),rings:true,sway:.32,nuts:true},
- jeriva:{h:[7,12],lean:[0,.5],radius:t=>.17*(1-.15*t),segs:7,fronds:[11,14],el:[.9,-.4],len:[3,4],droop:1.7,width:.52,green:[lin(0x3d5b22),lin(0x6b7a30)],bark:lin(0x8c8882),rings:false,sway:.28},
- imperial:{h:[13,19],lean:[0,.25],radius:t=>.26+.06*Math.sin(Math.PI*Math.min(1,t*1.5))-.07*t,segs:8,fronds:[12,15],el:[.8,-.3],len:[3.6,4.7],droop:1.05,width:.58,
-  green:[lin(0x3c6726),lin(0x6a8a34)],bark:lin(0xb7b4ad),rings:false,sway:.24,shaft:2.3},
-};
-function palm(g,x,y,z,kind,sea,rand,light){
+// --- Palms (no two alike): height, lean and crown, planted by main.js as the landscape's own trees (landscape.js plant,
+// tree-models.js: photographed fronds, a picture of themselves from afar, the wind).
+const PALMS={coqueiro:{h:[6,12.5],lean:[.3,2.6],segs:8,fronds:[14,18],nuts:true},jeriva:{h:[7,12],lean:[0,.5],segs:7,fronds:[11,14]},imperial:{h:[13,19],lean:[0,.25],segs:8,fronds:[12,15],shaft:2.3}};
+function palm(x,y,z,kind,sea,rand,light){
  const P=PALMS[kind],H=P.h[0]+rand()*(P.h[1]-P.h[0]),lean=P.lean[0]+rand()**1.5*(P.lean[1]-P.lean[0]);
  // Coconut palms on a seafront lean out toward the sea and the open sky; the others stand nearly upright.
- const dir=kind==='coqueiro'?sea+(rand()-.5)*1.7:rand()*TAU,dx=Math.cos(dir),dy=Math.sin(dir),phase=rand()*TAU,amp=P.sway*H/9;
- const centre=t=>[x+dx*lean*t**1.8,y+dy*lean*t**1.8,z+H*t-.15];
- const segs=light?4:Math.min(6,P.segs),sides=light?5:6,bark=mulc(P.bark,.85+rand()*.3);let prev=null;
- for(let k=0;k<=segs;k++){
-  const t=k/segs,c=centre(t),r=P.radius(t),ring=[];
-  for(let j=0;j<sides;j++){const a=j/sides*TAU+k*.45;ring.push(g.v(c[0]+Math.cos(a)*r,c[1]+Math.sin(a)*r,c[2],mulc(bark,.88+.2*rand()-.1*(1-t)),[amp*t*t,phase,0,P.rings?3:4]));}
-  if(prev)for(let j=0;j<sides;j++){const j1=(j+1)%sides;g.quad(prev[j],prev[j1],ring[j1],ring[j]);}
-  prev=ring;
- }
- let top=centre(1);const sw=[amp,phase,0,0];
- if(P.shaft){const T2=[top[0],top[1],top[2]+P.shaft];g.tube(top,T2,P.radius(1)*.95,P.radius(1)*.8,light?5:7,mulc(lin(0x6d8f3a),.9+.2*rand()),sw);top=T2;}
- else g.blob(top[0],top[1],top[2]+.1,.3,.3,.35,0,mulc(bark,.7),sw);
- const n=P.fronds[0]+Math.floor(rand()*(P.fronds[1]-P.fronds[0]+1))-(light?5:0),fs=light?3:4,wind=Math.atan2(FLAG_WIND[1],FLAG_WIND[0]);
- for(let j=0;j<n;j++){
-  // Young fronds stand up in the middle, old ones droop below; the wind combs the crown a little downwind.
-  let az=j/n*TAU+(rand()-.5)*.55;az+=Math.sin(az-wind)*-.18;
-  const age=rand(),el=P.el[0]+(P.el[1]-P.el[0])*age,len=(P.len[0]+rand()*(P.len[1]-P.len[0]))*(1-.15*age),droop=P.droop*(.7+.6*rand()),w=P.width*(.8+.4*rand());
-  let col=mixc(P.green[0],P.green[1],clamp(age*.75+rand()*.3,0,1));if(age>.9&&rand()<.6)col=lin(0x8a6a3a,.8+.3*rand());col=mulc(col,.85+.3*rand());
-  const ca=Math.cos(az),sa=Math.sin(az),side=[-sa,ca],fold=.55+.25*rand(),pts=[];let p=[top[0]+ca*.15,top[1]+sa*.15,top[2]-.05];
-  for(let k=0;k<=fs;k++){pts.push(p);const ang=el-droop*(k/fs)**1.5,d=len/fs;p=[p[0]+ca*Math.cos(ang)*d,p[1]+sa*Math.cos(ang)*d,p[2]+Math.sin(ang)*d];}
-  // Leaflets: separate blades hanging off both sides of the rachis, raked toward the tip, longest mid-frond.
-  const at=u=>{const f=u*fs,i=Math.min(fs-1,Math.floor(f));return mixc(pts[i],pts[i+1],f-i);},T=light?2:3;
-  for(let k=0;k<fs;k++)for(let j=0;j<T;j++){
-   const u0=(k+j/T)/fs,u1=(k+(j+.85)/T)/fs,um=(k+(j+.45)/T)/fs,wk=w*1.2*Math.sin(Math.PI*Math.min(1,um*1.04+.07))**.7;
-   const e=[amp+.38*um*len/4,phase,0,0],c=mixc(col,lin(0x9b8a4a),um*um*.5),a=at(u0),b=at(u1),m=at(Math.min(1,um+.07));
-   for(const sd of [1,-1]){const i0=g.v(...a,mulc(c,1.1),e),i1=g.v(...b,mulc(c,1.1),e),i2=g.v(m[0]+side[0]*wk*sd,m[1]+side[1]*wk*sd,m[2]-wk*fold,mulc(c,.92+.16*rand()),e);g.i.push(i0,i1,i2);}
-  }
- }
- // Dead fronds hanging against the trunk (a skirt on the untended ones) and the coconuts.
- if(!light&&kind!=='imperial'&&rand()<.55)for(let j=0,m=1+Math.floor(rand()*3);j<m;j++){
-  const az=rand()*TAU,ca=Math.cos(az),sa=Math.sin(az),l=1.6+rand(),b=[top[0]+ca*.2,top[1]+sa*.2,top[2]-.3],e=[amp,phase,0,0],c=lin(0x7a5a34,.7+.3*rand());
-  g.face([b[0]-sa*.18,b[1]+ca*.18,b[2]],[b[0]+sa*.18,b[1]-ca*.18,b[2]],[b[0]+ca*.45+sa*.08,b[1]+sa*.45-ca*.08,b[2]-l],[b[0]+ca*.45-sa*.08,b[1]+sa*.45+ca*.08,b[2]-l],c,e);
- }
- if(P.nuts&&!light&&rand()<.8)for(let j=0,m=2+Math.floor(rand()*5);j<m;j++){
-  const a=rand()*TAU,r=.18+rand()*.12;g.blob(top[0]+Math.cos(a)*r,top[1]+Math.sin(a)*r,top[2]-.18-rand()*.2,.11,.11,.13,a,lin([0x6b7a2a,0x9a8a2a,0x7a5a2a][Math.floor(rand()*3)],.8+.3*rand()),[amp,phase,0,0]);
- }
- return H;
+ const dir=kind==='coqueiro'?sea+(rand()-.5)*1.7:rand()*TAU,turn=rand()*TAU,wide=.92+.18*rand();
+ // Built here blade by blade once, each palm threw this many dice: still thrown, so every lamp, bench and palm after it
+ // stands where it always stood.
+ const roll=n=>{while(n-->0)rand();},segs=light?4:Math.min(6,P.segs);roll((segs+1)*(light?5:6)+(P.shaft?1:0));
+ for(let n=P.fronds[0]+Math.floor(rand()*(P.fronds[1]-P.fronds[0]+1))-(light?5:0);n>0;n--){roll(1);const age=rand();roll(4);if(age>.9&&rand()<.6)roll(1);roll(light?14:26);}
+ if(!light&&kind!=='imperial'&&rand()<.55)roll(3*(1+Math.floor(rand()*3)));
+ if(P.nuts&&!light&&rand()<.8)roll(5*(2+Math.floor(rand()*5)));
+ // The whole tree's height from its trunk's (where the fronds leave the model's), and a crown that grows slower than it.
+ const height=(H+(P.shaft??0))/{coqueiro:.82,jeriva:.873,imperial:.857}[kind],width=wide*{coqueiro:height*.5+5.2,jeriva:.52*(height*.7+7),imperial:.66*(height*.6+7)}[kind];
+ return {x,y,z:z-.2,height,width,turn,species:kind==='jeriva'?'palmeira':kind,lean:[Math.cos(dir)*lean,Math.sin(dir)*lean]};
 }
 
 // --- Promenade furniture, each in its frame: f(a along its heading, b to its left, z up) gives track coordinates.
@@ -583,7 +544,7 @@ export async function createBeiraMar(data,{mobile=false,lean=false,ground=null,m
  const solids=[];
  const stats={rocks:0,palms:0,lamps:0,benches:0,bins:0,kiosks:0,gyms:0,decks:0,piers:0,boats:0,railing_m:0,wall_m:0,people:0,crew:0,walkers:0,joggers:0,cyclists:0,stations:0,shore_m:0};
  const atlas=signAtlas();
- const idle=[],clearings=[];
+ const idle=[],clearings=[],trees=[];
 
  // ---------------------------------------------------------------- trapiches (before the armour, which keeps off them)
  const pierZ=level+1.35,piers=[],moor=[],pools=[];
@@ -822,7 +783,7 @@ export async function createBeiraMar(data,{mobile=false,lean=false,ground=null,m
      const P=at(s,o);if(j){P[0]+=(rand()-.5)*5;P[1]+=(rand()-.5)*5;}const z=g0(...P);
      if(z==null||!(S.natural?(map?surface(...P)!=='road'&&map.at(...P).road>2:true):onPromenade(...P,.8))||!standOk(...P,1.2,true))continue;
      let r=rand(),kind=S.palms[0][0];for(const [name,w] of S.palms){if(r<w){kind=name;break;}r-=w;}
-     if(light&&rand()<.3)continue;palm(geo,P[0],P[1],z,kind,sea,rand,light);placed.circle(...P,1.4);solids.push({x:P[0],y:P[1],r:kind==='imperial'?.3:.2});stats.palms++;
+     if(light&&rand()<.3)continue;trees.push(palm(P[0],P[1],z,kind,sea,rand,light));placed.circle(...P,1.4);solids.push({x:P[0],y:P[1],r:kind==='imperial'?.3:.2});stats.palms++;
     }
    }
   }
@@ -876,7 +837,7 @@ export async function createBeiraMar(data,{mobile=false,lean=false,ground=null,m
  }
 
  // ---------------------------------------------------------------- the static meshes
- const U={bmTime:{value:0},bmNight:{value:0},moveTime:{value:0}};
+ const U={bmNight:{value:0},moveTime:{value:0}};
  const material=staticMaterial(atlas.map,U,level),meshes=[];let triangles=0;
  for(const name of ['faixa',...tiles.keys()]){
   const geo=name==='faixa'?faixa:tiles.get(name);if(!geo.n)continue;const g=geo.build(),mesh=new THREE.Mesh(g,material);
@@ -1031,10 +992,10 @@ vColor.rgb*=mix(vec3(1.),instanceColor,paint);
  Object.assign(stats,{spots:{decks:spot(decks),kiosks:spot(kiosks),gyms:spot(gyms),ramp:ramp?[[Math.round(ramp.s.x),Math.round(ramp.s.y),+ramp.s.nx.toFixed(2),+ramp.s.ny.toFixed(2)]]:[],boats:boatSpots},drawCalls,tiles:tiles.size,triangles,instancedTriangles:instanced,crowdTriangles:crowd,meshes:meshes.length,buildMs:Math.round(performance.now()-t0)});
  // In a zone of the city open to roam (meta.roam, physics.js RoamWorld) the palms, lamps, benches and kiosks are solid.
  if(data.meta.roam)stats.roamSolids=addRoamSolids(data,solids);
- return {root,stats,clearings,obstacles:[],
+ return {root,stats,clearings,trees,obstacles:[],
   setNight(level){U.bmNight.value=level;if(glow){glow.visible=level>.05;glow.material.opacity=.38*level;}},
   update(dt,camera){
-   U.bmTime.value+=dt;U.moveTime.value+=dt;
+   U.moveTime.value+=dt;
    if(camera){eye.setFromMatrixPosition(camera.matrixWorld);for(const m of meshes){const s=m.userData.sphere;m.visible=eye.distanceTo(s.center)-s.radius<(m===meshes[0]?4000:reach);}}
    boats?.update(dt,eye);folk?.update(dt,eye);
   }};

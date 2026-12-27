@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import * as THREE from '../teste/node_modules/three/build/three.module.js';
-import {CONTACT_SHAPES,CONTACT_MARGIN,CONTACT_TEXTURE,contactQuad,contactShade,contactPixels,contactFade,contactStrength,BLUR_LEVELS,wheelSpeeds,carContact,contactPullAt} from '../teste/contact-shadows.js';
+import {CONTACT_SHAPES,CONTACT_MARGIN,CONTACT_TEXTURE,contactQuad,contactShade,contactPixels,contactFade,contactStrength,castStrength,CAST_BOXES,BLUR_LEVELS,wheelSpeeds,carContact,contactPullAt} from '../teste/contact-shadows.js';
 import {TYRE_PROFILES,TYRE_BANDS,TYRE_LETTERS,TYRE_MARKINGS,tyreUV,splitSeam,tyreRoughness,BLUR_PROFILES,BLUR_TURN,blurTexel,blurLipSlope,blurArc,spokeCover,faceGLSL,spinBlur} from '../teste/car-wheels.js';
 import {GRAPHICS_LEVELS,GRAPHICS_OPTIONS,GRAPHICS_PRESETS} from '../teste/graphics-settings.js';
 
@@ -110,7 +110,7 @@ assert.ok(blurTexel(BLUR_PROFILES.opala,.52,Math.PI/5)[0]>blurTexel(BLUR_PROFILE
 
 // The game's instance: two instanced draws, no car yet, every level a uniform change (no new program).
 const info=carContact.info();assert.deepEqual([info.shadows,info.discs],[0,0]);assert.ok(info.capacity>=16);
-assert.equal(carContact.root.children.length,2);assert.ok(carContact.root.children.every(o=>o.isInstancedMesh&&!o.castShadow&&!o.name.startsWith('Numero_')));
+assert.equal(carContact.root.children.length,3);assert.ok(carContact.root.children.every(o=>o.isInstancedMesh&&!o.castShadow&&!o.name.startsWith('Numero_')));
 const programs=new Set();for(const l of GRAPHICS_LEVELS){carContact.setQuality(GRAPHICS_PRESETS[l]);programs.add(carContact.shadows.material.version+'/'+carContact.discs.material.version);}
 assert.equal(programs.size,1,'levels change uniforms only');
 // The textures are drawn at the first car placed, not when the module is imported (every page load).
@@ -144,4 +144,21 @@ car.upright=1;carContact.setQuality({...GRAPHICS_PRESETS.alto,speedEffects:'off'
 // A far model (no wheels) keeps its shadow; a Fusca draws from its own half of the texture.
 carContact.setQuality(GRAPHICS_PRESETS.medio);carContact.begin();carContact.car(root,car,'opala',wheels);carContact.car(root,car,'fusca',null);
 assert.deepEqual([carContact.info().shadows,carContact.shadows.instanceColor.getY(1)],[2,CONTACT_SHAPES.fusca.row]);
+// The shadow the sun throws, where no shadow map draws it (Baixo): one per car, only there, as dark as the sun's share of
+// the light, fading with the footprint; its boxes inside each car's own body.
+assert.equal(carContact.info().casts,0,'Médio throws none by itself');
+// (On the race's Médio the kept sun map leaves the cars out, main.js holdSun: they throw theirs then, and only then.)
+carContact.throwing(true);carContact.begin();carContact.car(root,car,'opala',wheels);assert.equal(carContact.info().casts,1);
+carContact.throwing(false);carContact.begin();carContact.car(root,car,'opala',wheels);assert.equal(carContact.info().casts,0);
+carContact.setQuality(GRAPHICS_PRESETS.baixo);carContact.setSun(new THREE.Vector3(-.521,.707,-.478),7,1.9);root.position.y=0;
+carContact.begin();carContact.car(root,car,'opala',wheels);carContact.car(root,car,'fusca',null);assert.equal(carContact.info().casts,2);
+assert.deepEqual([carContact.casts.instanceColor.getY(0),carContact.casts.instanceColor.getY(1)],[CONTACT_SHAPES.opala.row,CONTACT_SHAPES.fusca.row]);
+root.position.y=1.2;carContact.begin();carContact.car(root,car,'opala',wheels);assert.equal(carContact.info().casts,0,'none in the air');root.position.y=0;
+// Far from the camera a rival loses the dark under it (a line on the road there), bit by bit, and keeps the sun's shadow;
+// a long lens brings it back; the player's stays. The eye is the last picture's, whatever moves the camera after.
+{const seen=(d,fov)=>{const eye=new THREE.Vector3(-d,0,0);carContact.begin(eye,fov);eye.set(0,0,0);carContact.car(root,car,'opala',wheels);carContact.car(root,car,'fusca',null);const i=carContact.info();return [i.shadows,i.casts,i.shadows>1?+carContact.shadows.instanceColor.getX(1).toFixed(2):0];};
+ assert.deepEqual([seen(140,62),seen(185,62),seen(230,62),seen(230,20)],[[2,2,1],[2,2,.49],[1,2,0],[2,2,1]]);
+ carContact.begin();carContact.car(root,car,'opala',wheels);carContact.car(root,car,'fusca',null);assert.equal(carContact.info().shadows,2,'no camera told: every shadow');}
+const day=castStrength(7,.707,1.9),dusk=castStrength(4.6,.12,1.18),wetDay=castStrength(1.12,.707,1.9);assert.ok(day>.5&&day<.7&&dusk<day&&wetDay<day&&castStrength(0,.7,1)===0,`${day} ${dusk} ${wetDay}`);
+for(const [name,boxes] of Object.entries(CAST_BOXES))for(const [rear,front,half,low,high] of boxes){const S=CONTACT_SHAPES[name];assert.ok(rear>=S.rear&&front<=S.front&&half<=S.halfWidth&&low<high&&high<1.45,`${name}: inside the body`);}
 console.log('testar_contato: ok');

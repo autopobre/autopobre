@@ -54,6 +54,51 @@ export function readCar(values){
  for(let i=0;i<CAR_FIELDS.length;i++){const v=values[i];if(typeof v!=='number'||!Number.isFinite(v)||v<LIMITS[i][0]||v>LIMITS[i][1])return null;s[CAR_FIELDS[i]]=v;}
  s.retired=s.finished>=1.5;s.finished=s.finished>=.5&&!s.retired;s.finishTime=s.finishTime<0?null:s.finishTime;s.best=s.best<0?null:s.best;return s;
 }
+// A blow to a car's bodywork (physics.js noteBlow: a wall, a post, the ground in a roll) on its way to the other windows,
+// which place that car and never step it, so that it dents there too (race-bodywork.js). Not one of CAR_FIELDS: a game
+// from before it refuses a state of another length, but lets an extra it does not know go by unread (net-room.js ba), and
+// so does the room server. Car against car is never told: every window works those out by itself.
+// [number, kind, speed, slide, point x, y, z, normal x, y, z], in the car's own frame.
+export const BLOW_KINDS=Object.freeze(['wall','post','ground']);
+const BLOW_LIMITS=[[0,999],[0,BLOW_KINDS.length-1],[1.6,60],[0,80],[-3,3],[-1,2.5],[-1.6,1.6],[-1.02,1.02],[-1.02,1.02],[-1.02,1.02]];
+export function packBlow(n,b){return [n,BLOW_KINDS.indexOf(b.kind),b.speed,b.slide,...b.point,...b.normal].map((v,i)=>Math.round(clamp(Number.isFinite(v)?v:0,...BLOW_LIMITS[i])*100)/100);}
+// The blow from a received array, or null for anything malformed (its message is dropped whole, as a car's state is).
+export function readBlow(v){
+ if(!Array.isArray(v)||v.length!==BLOW_LIMITS.length||!v.every((x,i)=>typeof x==='number'&&x>=BLOW_LIMITS[i][0]&&x<=BLOW_LIMITS[i][1])||!Number.isInteger(v[0])||!Number.isInteger(v[1]))return null;
+ const l=Math.hypot(v[7],v[8],v[9]);if(l<.9||l>1.1)return null;
+ return {n:v[0],kind:BLOW_KINDS[v[1]],speed:v[2],slide:v[3],point:[v[4],v[5],v[6]],normal:[v[7]/l,v[8]/l,v[9]/l]};
+}
+// The window that steps a car tells its blows: the hardest since the last one told, not sooner than GAP seconds after it
+// (SCUFF for one that only scratches), unless much harder; one crash touches for many steps, and those near the last are the
+// same one (car-dents.js Bodywork.add). Each goes with every state for AGAIN seconds, under a number of its own, so that
+// one lost on the way costs nothing.
+const GAP=.25,SCUFF=1,AGAIN=.2,HARDER=1.2,SAME=.45;
+export class BlowTeller{
+ constructor(random=Math.random){this.random=random;this.cars=new WeakMap();}
+ note(car,b){
+  let o=this.cars.get(car);if(!o)this.cars.set(car,o={n:Math.floor(this.random()*1000),at:-Infinity,said:null,last:null,next:null});
+  if(BLOW_KINDS.includes(b.kind)&&!(o.next?.speed>=b.speed))o.next={speed:b.speed,slide:b.slide,kind:b.kind,point:[...b.point],normal:[...b.normal]};
+ }
+ // What to tell of this car with the state that goes now, or null.
+ word(car,now){
+  const o=this.cars.get(car);if(!o)return null;const b=o.next,l=o.last,since=now-o.at;
+  if(b&&(since>=(b.speed<2.6?SCUFF:GAP)||b.speed>l.speed*HARDER)){o.n=(o.n+1)%1000;o.said=packBlow(o.n,b);if(!readBlow(o.said))o.said=null;o.last=b;o.at=now;o.next=null;}
+  else if(b&&Math.hypot(b.point[0]-l.point[0],b.point[1]-l.point[1],b.point[2]-l.point[2])<SAME)o.next=null;
+  return o.said&&now-o.at<AGAIN?o.said:null;
+ }
+}
+// The window that hears of them, one gate a car for the whole race: each number once; BURST at once, RATE a second after
+// that and MOST in all, whatever is sent, so no window can keep another at work or its road full of debris; and none
+// harder than the car was fast (fastest: RemoteCar.fast) by more than MARGIN, what a spin or a roll adds at the bumper.
+const BURST=5,RATE=1.5,MOST=120,MARGIN=6;
+export class BlowGate{
+ constructor(){this.n=-1;this.left=BURST;this.at=-Infinity;this.count=0;}
+ take(values,now,fastest=Infinity){
+  const b=readBlow(values);if(!b||b.n===this.n||this.count>=MOST)return null;
+  this.left=Math.min(BURST,this.left+Math.max(0,now-this.at)*RATE);this.at=now;if(this.left<1)return null;
+  this.left--;this.count++;this.n=b.n;b.speed=Math.min(b.speed,fastest+MARGIN);return b;
+ }
+}
 export class RemoteCar {
  // car: where the remote car stands until its owner is first heard (a grid slot, at rest), its race
  // distance and whether it is past the flag.
@@ -62,11 +107,13 @@ export class RemoteCar {
   // (its owner's clearance over the ground, read from the state where it was sent: drive; the jumps and the largest
   // correction, for the network panel and the checks)
   this.clear=null;this.hint=null;this.snaps=0;this.worst=0;
+  // (the blows heard and not shown yet, and how fast it was lately, m/s: BlowGate)
+  this.blows=[];this.fast=0;
  }
  // age: how old the state already is (s). Older or repeated messages (seq) are ignored.
  receive(state,{age=0,seq=0,raw=null}={}){
   if(!state||seq<=this.seq)return false;
-  this.seq=seq;this.state=state;this.raw=raw;this.age=clamp(age,0,5);this.clear=null;
+  this.seq=seq;this.state=state;this.raw=raw;this.age=clamp(age,0,5);this.clear=null;this.fast=Math.max(this.fast,Math.hypot(state.vx,state.vy,state.vz));
   if(this.shown){
    const p=this.predict(),e=[this.shown[0]-p[0],this.shown[1]-p[1],0,wrap(this.shown[3]-p[3])],off=Math.hypot(e[0],e[1]);
    this.worst=Math.max(this.worst,off);
@@ -77,8 +124,14 @@ export class RemoteCar {
  snapDistance(){const s=this.state;return Math.max(SNAP,SNAP_TIME*Math.hypot(s.vx,s.vy));}
  // x, y, z and heading carried on from the state to now (z only for the record: drive stands the car on the ground).
  predict(){const s=this.state,[dx,dy,turn]=carry(s,reach(this.age));return [s.x+dx,s.y+dy,s.z,s.heading+turn];}
- // One physics step: place the car; returns its owner's pedals for the brake lights and sound.
+ // A blow its owner told (BlowGate): the car has it in its next step.
+ hit(blow){if(this.blows.length<3)this.blows.push(blow);}
+ // One physics step: place the car; returns its owner's pedals for the brake lights and sound. Its blow is the one told
+ // for this step, or none: the last it had while this window still stepped it would dent it, and sound to who watches it
+ // (main.js), again at every step.
  drive(car,dt){
+  if(car.blow){const b=this.blows.shift();car.blow.speed=0;car.crashImpactSpeed=0;car.wallImpactSpeed=b?.speed??0;if(b)Object.assign(car.blow,{speed:b.speed,slide:b.slide,kind:b.kind,point:b.point,normal:b.normal});}
+  this.fast=Math.max(0,this.fast-12*dt);
   const s=this.state;if(!s)return {throttle:0,brake:0,left:0,right:0};
   this.age+=dt;
   {const e=Math.hypot(this.err[0],this.err[1]),tau=e<=CALM?SMOOTH_CALM:e>=BIG?SMOOTH_FAST:SMOOTH_CALM+(SMOOTH_FAST-SMOOTH_CALM)*(e-CALM)/(BIG-CALM),fade=Math.exp(-dt/tau);for(let i=0;i<4;i++)this.err[i]*=fade;}

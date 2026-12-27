@@ -4,6 +4,7 @@
 import * as THREE from 'three';
 import {ARENA,floorEdge,floorOutline} from './drift-arena.js';
 import {FLOOR_Y} from './drift-arena-props.js';
+import {createTreeField,treeQuality} from './tree-field.js';
 
 // The asphalt shader's coordinates for the floor (track-surface.js roadData: d, s, width, path): the floor's y across,
 // its x along, wide enough (160 m) that no edge line, edge grit or racing line is ever drawn on it.
@@ -19,9 +20,11 @@ export function floorGeometry(step=2){
  const g=new THREE.BufferGeometry();g.setAttribute('position',new THREE.Float32BufferAttribute(pos,3));g.setAttribute('uv',new THREE.Float32BufferAttribute(uv,2));g.setAttribute('roadData',new THREE.Float32BufferAttribute(road,4));g.computeVertexNormals();
  return g;
 }
-export function arenaLandscape(){
- const root=new THREE.Group();root.name='Arena_sem_paisagem';
- return {root,stats:{arena:true},clearAround(){},trunks:()=>[],dispose(){},setRealisticWater(){},revealWaves(){},compileWater:async()=>{},digLakeBeds:()=>false,water:{at:()=>null},waterInfo:()=>null,update(){}};
+// (Its only landscape: the trees outside the stadium, drift-arena-stadium.js, seen over the stands and by the TV cameras.)
+export function arenaLandscape({trees=[],...level}={}){
+ const root=new THREE.Group(),forest=trees.length?createTreeField({quality:treeQuality(level),noise:()=>.5}):null;let time=0;root.name='Arena_sem_paisagem';
+ if(forest){forest.add(trees);root.add(forest.root);}
+ return {root,stats:{arena:true,forest:forest?.stats},clearAround(){},trunks:()=>[],dispose(){forest?.dispose();},look(camera){forest?.look(camera);},setRealisticWater(){},revealWaves(){},compileWater:async()=>{},digLakeBeds:()=>false,water:{at:()=>null},waterInfo:()=>null,update(dt){time+=dt;forest?.update(time);}};
 }
 export async function oldStockPicture(){const t=await new THREE.TextureLoader().loadAsync('./assets/branding/old_stock_preparada_v1.jpg');t.colorSpace=THREE.SRGBColorSpace;t.anisotropy=4;return t;}
 
@@ -34,7 +37,7 @@ export async function createArenaScene({renderer,roadSurface,textures,mobile=fal
  // The floodlights as main.js's floods (floodlights.js): the stadium's lamps and glow.
  const floodRoot=new THREE.Group();floodRoot.name='Arena_refletores';let level=0;
  const floods=stadium.lamps?.length?{root:floodRoot,lamps:stadium.lamps,setLevel(v){level=Math.max(0,Math.min(1,v));stadium.setLights?.(level);},get level(){return level;},info:()=>({masts:stadium.lamps.length,level})}:null;
- return {root,obstacles:stadium.obstacles??[],crowdSteps:stadium.crowdSteps??[],floods,stats:stadium.stats??{},
+ return {root,obstacles:stadium.obstacles??[],crowdSteps:stadium.crowdSteps??[],trees:stadium.trees??[],floods,stats:stadium.stats??{},
   setScreens:lines=>stadium.setScreens?.(lines),
   // The TV cameras on the stands (tv-camera.js towers): each at the lap distance of the floor's station nearest it.
   towers(data){

@@ -68,7 +68,7 @@ export class TreeField {
     // Scraping along the bark: friction across the normal, up to what stops the slide.
     let tx=v[0]-vn*wx,ty=v[1]-vn*wy;const slide=Math.hypot(tx,ty);
     if(slide>1e-3){tx/=slide;ty/=slide;const q=Math.min(FRICTION*p,slide/car.inverseMass(r,tx,ty,0));car.impulse(r,-tx*q,-ty*q,0);}
-    impact=Math.max(impact,-vn);
+    impact=Math.max(impact,-vn);car.noteBlow?.(r[0],r[1],r[2],wx,wy,0,-vn,slide,'post');
     if(-vn>1.2)this.hit(post,-vn,-wx,-wy);
    }
   }

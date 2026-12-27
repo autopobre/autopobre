@@ -119,6 +119,8 @@ function pieces(mesh){
  }
  pieceCache.set(mesh,list);return list;
 }
+// The circuit goes (main.js clearCircuit) and its list is filled again for the next: the pieces of the old walls go with it.
+export const forgetWalls=obstacles=>{listCache.delete(obstacles);};
 export function clearView(target,position,obstacles,ground=null){
  let hit=null;look.subVectors(position,target);const far=look.length();
  if(obstacles?.length&&far>.05){

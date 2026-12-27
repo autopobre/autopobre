@@ -547,6 +547,8 @@ function brakeBoardMesh(boards){
 // The field of the circuit loaded last, for the checks (verificar_bandeiras.py) and the F3 overlay.
 let live=null;
 export const liveFlagField=()=>live;
+// (its circuit goes, main.js clearCircuit: the whoosh callback would hold the whole race)
+export const dropFlagField=()=>{live=null;};
 // The flags, rods and boards of a circuit. update(dt, camera, player, rivals) each frame (dt 0 when
 // paused); setQuality(speedEffects level) live: instance count, cloth detail, reach and shadows,
 // never a new program. onWhoosh({pan, strength}) when the player (the car heard) passes something tall at

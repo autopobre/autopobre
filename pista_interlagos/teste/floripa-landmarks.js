@@ -256,7 +256,7 @@ function rodoviaria(m,{near:{concrete:C,glass:G,steel:M,paint:P,sign:T},ground,m
 const TICEN_LOOPS=[[-78.4,-39.4,20.1],[-102.4,-5.1,19.1],[-79.9,25.9,24]];
 // Canopies: across the site (v), start (u0: a loop's centre, where the bus turns round), real length and width.
 const TICEN_CANOPIES=[{v:-39.4,u0:-78.4,len:165,w:16},{v:-5.1,u0:-102.4,len:199,w:16},{v:25.9,u0:-79.9,len:197,w:16},{v:55,u0:-50,len:83,w:15}];
-function ticen(m,{near:{concrete:C,paint:P,roof:R,foliage:V},ground,mobile,rand,palm}){
+function ticen(m,{near:{concrete:C,paint:P,roof:R,foliage:V},ground,mobile,rand,palm,trees}){
  const L=frame(m.x,m.y,0,m.heading),local=m.outline.slice(0,-1).map(([x,y])=>{const dx=x-m.x,dy=y-m.y,c=Math.cos(m.heading),s=Math.sin(m.heading);return [dx*c+dy*s,-dx*s+dy*c];});
  const z=(u,v)=>ground?.(...L(u,v,0).slice(0,2))??m.ground;
  // Where a line v=const first leaves the site going south from u.
@@ -288,7 +288,7 @@ function ticen(m,{near:{concrete:C,paint:P,roof:R,foliage:V},ground,mobile,rand,
  for(let i=0;i<2;i++){
   const a=canopies[i],b=canopies[i+1],v=(a.v+a.w/2+b.v-b.w/2)/2,u0=Math.max(a.u0,b.u0)+12,u1=Math.min(a.u1,b.u1)-4,zm=z((u0+u1)/2,v)+.05,F=frame(...L(0,v,0).slice(0,2),zm,m.heading);
   C.box(F,u0,u1,-1.4,1.4,-.4,.18,kerb);V.box(F,u0+.15,u1-.15,-1.25,1.25,.18,.24,grass);
-  for(let u=u0+4+rand()*3;u<u1-3;u+=(mobile?20:10)+rand()*4){palm(V,F(u,(rand()-.5)*.8,.2),rand);palms++;}
+  for(let u=u0+4+rand()*3;u<u1-3;u+=(mobile?20:10)+rand()*4){palm(trees,F(u,(rand()-.5)*.8,.2),rand);palms++;}
  }
  // The loops: a teal canopy over the outer platform along the free arc of each lobe, its low wall behind,
  // a round planted island in the middle.
@@ -317,27 +317,19 @@ function ticen(m,{near:{concrete:C,paint:P,roof:R,foliage:V},ground,mobile,rand,
   const ri=Math.max(5,r-12.5),ring=[];for(let i=0;i<20;i++){const a=i/20*2*Math.PI;ring.push([Math.cos(a)*ri,Math.sin(a)*ri]);}
   for(let i=0;i<20;i++){const [a,b]=[ring[i],ring[(i+1)%20]];C.quad(F(a[0],a[1],-.3),F(b[0],b[1],-.3),F(b[0],b[1],.22),F(a[0],a[1],.22),kerb,sub(F((a[0]+b[0])/2,(a[1]+b[1])/2,0),F(0,0,0)));}
   V.poly(ring.map(([x,y])=>F(x*.95,y*.95,.24)),grass,[0,0,1]);C.poly(ring.map(([x,y])=>F(x,y,.22)),kerb,[0,0,1]);
-  for(let k=0,count=mobile?1:2+Math.floor(rand()*2);k<count;k++){const a=rand()*6.3,d=rand()*ri*.6;palm(V,F(Math.cos(a)*d,Math.sin(a)*d,.24),rand);palms++;}
+  for(let k=0,count=mobile?1:2+Math.floor(rand()*2);k<count;k++){const a=rand()*6.3,d=rand()*ri*.6;palm(trees,F(Math.cos(a)*d,Math.sin(a)*d,.24),rand);palms++;}
  }
  return {canopies:canopies.length,columns,palms,loops:arcs};
 }
 
-// A palm (Syagrus / royal palm look): a slim grey trunk with a slight bend and lean, a crown of arching fronds with
-// leaflets either side of the rib. Every one its own height, lean, frond count and greens.
-function palm(V,base,rand){
- const h=7+rand()*6,lean=rand()*6.3,tilt=.03+rand()*.06,bark=lin(0x8b857a,.85+rand()*.25),pts=[base];
- for(let i=1;i<=3;i++){const t=i/3,off=h*tilt*t*t;pts.push([base[0]+Math.cos(lean)*off,base[1]+Math.sin(lean)*off,base[2]+h*t]);}
- for(let i=0;i<3;i++)V.post(pts[i],pts[i+1],.2-.03*i,.17-.03*i,5,mul(bark,1-.06*i),{top:i===2,rot:lean});
- const top=pts[3],fronds=9+Math.floor(rand()*6),green=[.08+rand()*.04,.2+rand()*.07,.05+rand()*.03];
- V.post([top[0],top[1],top[2]-.8],[top[0],top[1],top[2]+.3],.26,.1,5,mul(green,.8));
- for(let f=0;f<fronds;f++){
-  const a=f/fronds*2*Math.PI+rand()*.4,len=3.2+rand()*1.6,rise=.25+rand()*.5,droop=.7+rand()*.5,dry=rand()<.12,col=dry?[.32,.25,.1]:mul(green,.85+rand()*.35),ca=Math.cos(a),sa=Math.sin(a);
-  const P=t=>[top[0]+ca*len*t,top[1]+sa*len*t,top[2]+len*(rise*t-droop*t*t)],S=6;
-  for(let i=0;i<S;i++){
-   const t0=i/S,t1=(i+1)/S,w0=.75*Math.sin(Math.PI*Math.min(.92,t0+.06))**.7,w1=.75*Math.sin(Math.PI*Math.min(.92,t1+.06))**.7,p0=P(t0),p1=P(t1);
-   for(const s of [-1,1]){const e0=[p0[0]-sa*s*w0,p0[1]+ca*s*w0,p0[2]-w0*.45],e1=[p1[0]-sa*s*w1,p1[1]+ca*s*w1,p1[2]-w1*.45];V.quad(p0,p1,e1,e0,col,[0,0,1]);}
-  }
- }
+// A palm (jerivá / royal palm), planted by main.js as the landscape's own trees (landscape.js plant): every one its own
+// height, lean and crown. (The dice it threw when it was built here leaf by leaf are still thrown: what comes after it
+// stands where it stood.)
+function palm(trees,base,rand){
+ const h=7+rand()*6,lean=rand()*6.3,tilt=.03+rand()*.06,wide=.9+.25*rand(),fronds=9+Math.floor(rand()*6);
+ for(let k=0;k<3;k++)rand();for(let f=0;f<fronds;f++){for(let k=0;k<4;k++)rand();if(!(rand()<.12))rand();}
+ const royal=wide>1.06,height=h/(royal?.75:.873);
+ trees.push({x:base[0],y:base[1],z:base[2]-.2,height,width:wide*(royal?.66*(height*.6+5):.52*(height*.7+6)),turn:lean*3.7,species:royal?'imperial':'palmeira',lean:[Math.cos(lean)*h*tilt,Math.sin(lean)*h*tilt]});
 }
 
 // ---------- Old centre: plaster, quoins and tiles ----------
@@ -786,7 +778,7 @@ export function createFloripaLandmarks(data,{ground,mobile=false}={}){
  // and the masts do not (they stand well outside the shadow map's reach).
  // solids: what stops a car or someone on foot in the city's roam world (the square's monument, columns, benches, railing);
  // clearings: where the land cover's trees go, beside the yards below.
- const near=set(),far=set(),solids=[],openClearings=[],ctx={near,far,ground,mobile,rand,sign,proxies,palm,solids,clearings:openClearings};
+ const near=set(),far=set(),solids=[],openClearings=[],trees=[],ctx={near,far,ground,mobile,rand,sign,proxies,palm,trees,solids,clearings:openClearings};
  const builders={rodoviaria,ticen,mercado_publico:mercado,alfandega,catedral,forte_santana:forte,monumento_hercilio_luz:monumento,mirante_cabeceira:mirante};
  for(const m of marks){const build=builders[m.kind];if(build&&m.outline)stats[m.kind]=build(m,ctx)??true;}
  if(data.meta.roam&&solids.length)stats.roamSolids=addRoamSolids(data,solids);
@@ -844,5 +836,5 @@ export function createFloripaLandmarks(data,{ground,mobile=false}={}){
  for(const m of marks){const margin={rodoviaria:34,ticen:6,mercado_publico:4,alfandega:4,catedral:6,forte_santana:3}[m.kind];if(margin===undefined||!m.w)continue;
   const c=Math.cos(m.heading),s=Math.sin(m.heading),hw=m.w/2+margin,hd=m.d/2+margin,step=10;
   for(let u=-hw;u<=hw+1e-6;u+=step)for(let v=-hd;v<=hd+1e-6;v+=step)clearings.push({x:m.x+c*u-s*v,y:m.y+s*u+c*v,r:step*.75});}
- return {root,obstacles:proxies,update,setNight,stats,clearings};
+ return {root,obstacles:proxies,update,setNight,stats,clearings,trees};
 }

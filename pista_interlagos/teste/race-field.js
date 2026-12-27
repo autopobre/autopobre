@@ -75,9 +75,12 @@ export function styleForLevel(entry,level='facil'){
 export const HERO_STYLE=Object.freeze({name:'Herói',maxSpeed:56,cornerGrip:10,braking:9.8,brakeResponse:.85,throttleResponse:.85,lookAhead:.54,passDistance:48,passSide:1,laneRate:2.4,passCooldown:1.2,lineUse:.98,apex:1,followTime:.2,aggression:1,defend:.6,consistency:.85});
 export const HERO_RATING=.92;
 // Four separating axes describe the full, rotated body, including side contacts.
+// Most pairs of a pack are out of reach: told apart with the same arithmetic and nothing made (a full field asks some 800
+// times a frame, and the arrays below were a fifth of all the garbage of a race).
 export function bodyContact(a,b){
- const pa=plan(a),pb=plan(b),aa=axes(a),bb=axes(b),ac=center(a),bc=center(b),delta=[bc[0]-ac[0],bc[1]-ac[1]];
- if(Math.hypot(...delta)>reach(pa)+reach(pb)+.09)return null;
+ const pa=plan(a),pb=plan(b);
+ if(Math.hypot(b.x+pb.ahead*Math.cos(b.heading)-(a.x+pa.ahead*Math.cos(a.heading)),b.y+pb.ahead*Math.sin(b.heading)-(a.y+pa.ahead*Math.sin(a.heading)))>reach(pa)+reach(pb)+.09)return null;
+ const aa=axes(a),bb=axes(b),ac=center(a),bc=center(b),delta=[bc[0]-ac[0],bc[1]-ac[1]];
  let depth=Infinity,normal;
  for(const axis of [...aa,...bb]){
   const radius=(p,x)=>p.halfLength*Math.abs(dot(axis,x[0]))+p.halfWidth*Math.abs(dot(axis,x[1]));
@@ -557,7 +560,7 @@ export class RaceField {
   for(let iteration=0;iteration<4;iteration++)for(let i=0;i<bodies.length;i++)for(let j=i+1;j<bodies.length;j++){
    if(Math.abs((bodies[i].z??bodies[i].surface.z)-(bodies[j].z??bodies[j].surface.z))>1.6||apart(bodies[i],bodies[j]))continue;
    const hit=resolveContact(bodies[i],bodies[j]);if(!hit)continue;
-   if(hit.speed>1.6&&this.time-(this.cooldowns.get(`${i}:${j}`)??-10)>.35){this.cooldowns.set(`${i}:${j}`,this.time);this.collisions++;impacts.push({...hit,player:i===0});for(const k of [i,j])if(k>0&&!this.rivals[k-1].style.ace)this.rivals[k-1].stun=Math.min(1.5,hit.speed*.06);}
+   if(hit.speed>1.6&&this.time-(this.cooldowns.get(`${i}:${j}`)??-10)>.35){this.cooldowns.set(`${i}:${j}`,this.time);this.collisions++;impacts.push({...hit,player:i===0,a:i,b:j});for(const k of [i,j])if(k>0&&!this.rivals[k-1].style.ace)this.rivals[k-1].stun=Math.min(1.5,hit.speed*.06);}
   }
   for(const c of bodies){c.surface=c.sample(c.x,c.y);c.index=c.surface.i;}
   if(this.onStep)this.rivals.forEach((r,i)=>this.onStep(r,i,commands[i],dt));

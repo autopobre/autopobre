@@ -16,7 +16,7 @@
 // driver (no bot takes it) until it is back. Everything received is checked before use, and a sender that floods
 // is cut off. No DOM here: testar_multiplayer.mjs runs two rooms in Node.
 import {CAR_CHOICES} from './race-roster.js';
-import {readCar} from './net-cars.js';
+import {readCar,readBlow} from './net-cars.js';
 import {TIMES_OF_DAY,RAIN_LEVELS} from './weather.js';
 import {CHAT_LENGTH,chatText,chatLink} from './chat-text.js';
 import {normalizeLook,LOOK_FIELDS} from './pilot-look.js';
@@ -124,10 +124,12 @@ export function roomParams(hash){
 const validLook=v=>v===undefined||v===null||!!v&&typeof v==='object'&&!Array.isArray(v)&&Object.keys(v).length<=LOOK_FIELDS.length&&Object.entries(v).every(([k,x])=>LOOK_FIELDS.includes(k)&&typeof x==='string'&&x.length<=24);
 // What a car carries beside its motion (multiplayer.js extras): its pilot out of it on foot (pe: x, y, z, the way he
 // faces, running 0/1, crouched 0..1, off the ground in m) and the car's parts held open (ab: car-openings.js
-// SHARED_OPENINGS bits). Seen only: nothing here moves a car or counts in a race.
+// SHARED_OPENINGS bits); and the blow that dents its bodywork (ba: net-cars.js packBlow). Seen only: nothing here moves a
+// car or counts in a race. A game from before one of these lets it go by unread.
 const validWalk=v=>Array.isArray(v)&&(v.length===7||v.length===8&&isInt(v[7],0,1023))&&isNum(v[0],-1e5,1e5)&&isNum(v[1],-1e5,1e5)&&isNum(v[2],-2000,9000)&&isNum(v[3],-1e3,1e3)&&(v[4]===0||v[4]===1)&&isNum(v[5],0,1)&&isNum(v[6],0,60);
 const validMask=v=>v===undefined||isInt(v,0,127);
-export const validExtra=e=>!!e&&typeof e==='object'&&!Array.isArray(e)&&(e.pe===undefined||validWalk(e.pe))&&validMask(e.ab)&&(e.g===undefined||e.g===1);
+const validBlow=v=>v===undefined||readBlow(v)!==null;
+export const validExtra=e=>!!e&&typeof e==='object'&&!Array.isArray(e)&&(e.pe===undefined||validWalk(e.pe))&&validMask(e.ab)&&validBlow(e.ba)&&(e.g===undefined||e.g===1);
 const validSeat=s=>s&&typeof s==='object'&&isId(s.id)&&typeof s.name==='string'&&s.name.length<=64&&SEATS.includes(s.number);
 const validSeats=v=>Array.isArray(v)&&v.length<=SEATS.length&&v.every(validSeat);
 const validPick=v=>v===undefined||isInt(v,0,1e9);
@@ -155,7 +157,7 @@ export function validMessage(m){
   case 'go':return isId(m.race)&&validSeats(m.seats);
   case 'ping':return isInt(m.n,0,1e9);
   case 'pong':return isId(m.to)&&isInt(m.n,0,1e9);
-  case 'state':return isId(m.race)&&isInt(m.seq,0,1e9)&&isNum(m.lat,0,5)&&isCar(m.car)&&(m.pe===undefined||validWalk(m.pe))&&validMask(m.ab);
+  case 'state':return isId(m.race)&&isInt(m.seq,0,1e9)&&isNum(m.lat,0,5)&&isCar(m.car)&&(m.pe===undefined||validWalk(m.pe))&&validMask(m.ab)&&validBlow(m.ba);
   case 'snap':return isId(m.race)&&isInt(m.seq,0,1e9)&&Array.isArray(m.cars)&&m.cars.length<=SEATS.length&&m.cars.every(c=>Array.isArray(c)&&(c.length===3||c.length===4&&validExtra(c[3]))&&SEATS.includes(c[0])&&isNum(c[1],0,5)&&isCar(c[2]));
   case 'chat':return typeof m.name==='string'&&m.name.length<=64&&typeof m.text==='string'&&m.text.length<=4*CHAT_LENGTH;
   default:return false;
@@ -506,7 +508,7 @@ export class Room {
   this.send({t:'go',race:r.id,seats:r.seats});this.beacon();this.emit('go',r);this.emit('change');
  }
  sendReady(){if(this.role==='guest'&&this.race)this.send({t:'ready',race:this.race.id});}
- // (extra: validExtra's pe and ab, when there are any)
+ // (extra: validExtra's pe, ab and ba, when there are any)
  sendState(car,seq,extra=null){if(this.role==='guest'&&this.race)this.send({t:'state',race:this.race.id,seq,lat:clamp(this.latency,0,5),car,...extra});}
  sendSnapshot(cars,seq){if(this.role==='host'&&this.race)this.send({t:'snap',race:this.race.id,seq,cars});}
  // Beacons, pings, the election and the silent players: once per frame.

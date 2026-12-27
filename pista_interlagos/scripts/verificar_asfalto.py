@@ -19,7 +19,7 @@ with sync_playwright() as p:
    page.evaluate("([mode,index])=>{interlagos.reposition(index);const s=document.querySelector('#camera');s.value=mode;s.dispatchEvent(new Event('change'))}",[mode,index])
    frame=page.evaluate('interlagos.cockpitInfo().renderedFrame');wait_js(page,f'interlagos.cockpitInfo().renderedFrame>{frame+1}')
    page.screenshot(path=str(ROOT/f'renders/asfalto_v2_{mode}_{"mobile" if mobile else "desktop"}.png'))
-   info=page.evaluate('interlagos.surfaceInfo()');assert info['pbr'] and info['vertices']>10000 and info['resolution']==2048
+   info=page.evaluate('interlagos.surfaceInfo()');assert info['pbr'] and info['vertices']>10000 and info['resolution']==1024
    report['views'].append({'mobile':mobile,'mode':mode,**info})
   page.evaluate("()=>{fixtureMode.car.x+=10000;for(let i=0;i<120*45;i++)fixtureMode.field.step(fixtureMode.car,1/120,3)}")
   counts=page.evaluate('fixtureMode.rivalTrails.map(t=>t.wheels.reduce((s,w)=>s+w.segments,0))');assert all(n>0 for n in counts),counts

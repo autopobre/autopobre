@@ -1,10 +1,11 @@
 import * as THREE from 'three';
 import {TestCar,clamp,wrap,GUARDRAIL_CLEARANCE,guardrailClearance,guardrailSections,guardrailPresent} from './physics.js';
-import {pitLane} from './pit-lane.js';
+import {pitLane,CURVELO_PIT} from './pit-lane.js';
 import {inBranchGap} from './branch-lane.js';
 import {branchLayouts,stationZ,branchRoadOffset,branchKerbSegment} from './branch-layout.js';
 import {sceneryBands,bandClearance} from './track-clearance.js';
 import {carShadowPatch} from './car-shadow.js';
+import {groundNoiseTexture,GROUND_NOISE_GLSL,TILE_VARIANT_GLSL,TILE_VARIANTS} from './ground-noise.js';
 import {mergeGeometries} from 'three/addons/utils/BufferGeometryUtils.js';
 import {canvasTexture} from './pit-textures.js';
 import {CIRCUITS,placeOf} from './circuits.js';
@@ -232,76 +233,79 @@ const fract=v=>v-Math.floor(v);
 // Painted kerb: 1.2 m blocks (Interlagos yellow/green; circuits from open data give their
 // own colours in meta.kerb_colors), worn paint, rubber on the track side and shallow
 // rumble ridges. DataTextures keep this usable in Node tests.
-// The colour map holds only the paint's wear and the rubber, in grey: the two colours and the join between them are
-// worked out in kerbPatch from the kerb's own coordinates (a texel-wide join read as square blocks near the camera),
-// as are the seams and the chips (single-texel chips read as magnified pixels).
+// Only the relief and the polish are maps (the colour one is a white texel that keeps the coordinates coming): the two
+// colours, the join between them, the wear, the rubber, the seams and the chips are worked out in kerbPatch from the
+// kerb's own metres (texel-wide marks read as square blocks or smudges near the camera).
 const curbMaps=new Map();
 const KERB_PAINT=['#e2b22e','#1a7034'].map(c=>new THREE.Color(c));
 function curbTextures(){
  const key='grey';if(curbMaps.has(key))return curbMaps.get(key);
- const w=128,h=512,color=new Uint8Array(w*h*4),normal=new Uint8Array(w*h*4),rough=new Uint8Array(w*h*4);
+ const w=128,h=512,normal=new Uint8Array(w*h*4),rough=new Uint8Array(w*h*4);
  const hash=(x,y)=>{const v=Math.sin(x*127.1+y*311.7)*43758.5453;return v-Math.floor(v);};
  const noise=(x,y)=>{const ix=Math.floor(x),iy=Math.floor(y),fx=x-ix,fy=y-iy,sx=fx*fx*(3-2*fx),sy=fy*fy*(3-2*fy);
   const a=hash(ix%16,iy%64),b=hash((ix+1)%16,iy%64),c=hash(ix%16,(iy+1)%64),d=hash((ix+1)%16,(iy+1)%64);return (a+(b-a)*sx)+((c+(d-c)*sx)-(a+(b-a)*sx))*sy;};
  for(let y=0;y<h;y++)for(let x=0;x<w;x++){
   const i=(y*w+x)*4,u=x/w;
-  const wear=.8+.2*noise(x/6,y/6)*noise(x/3,y/3+7),rubber=Math.max(0,1-u/.45)*(.25+.35*noise(x/3,y/9));
-  color.fill(Math.round(255*wear*(1-rubber*.93)),i,i+3);
-  color[i+3]=255;
+  const rubber=Math.max(0,1-u/.45)*(.25+.35*noise(x/3,y/9));
   const r=Math.round(255*(.68+.22*noise(x/7,y/7)-rubber*.34));
   rough.set([r,r,r,255],i);
   // Ridge every 0.4 m along the kerb (six per 2.4 m tile), fading toward the outer edge.
   const slope=Math.cos(y/h*Math.PI*2*6)*.55*(1-u*.4),nx=(noise(x/4,y/4)-.5)*.12,len=Math.hypot(nx,slope,1);
   normal[i]=Math.round((nx/len*.5+.5)*255);normal[i+1]=Math.round((-slope/len*.5+.5)*255);normal[i+2]=Math.round((1/len*.5+.5)*255);normal[i+3]=255;
  }
- const make=(data,srgb)=>{const t=new THREE.DataTexture(data,w,h,THREE.RGBAFormat);t.wrapS=t.wrapT=THREE.RepeatWrapping;t.magFilter=THREE.LinearFilter;t.minFilter=THREE.LinearMipmapLinearFilter;t.generateMipmaps=true;t.anisotropy=8;if(srgb)t.colorSpace=THREE.SRGBColorSpace;t.needsUpdate=true;return t;};
- const maps={map:make(color,true),normalMap:make(normal,false),roughnessMap:make(rough,false)};curbMaps.set(key,maps);return maps;
+ const make=(data,srgb,w0=w,h0=h)=>{const t=new THREE.DataTexture(data,w0,h0,THREE.RGBAFormat);t.wrapS=t.wrapT=THREE.RepeatWrapping;t.magFilter=THREE.LinearFilter;t.minFilter=THREE.LinearMipmapLinearFilter;t.generateMipmaps=true;t.anisotropy=8;if(srgb)t.colorSpace=THREE.SRGBColorSpace;t.needsUpdate=true;return t;};
+ const maps={map:make(new Uint8Array([255,255,255,255]),true,1,1),normalMap:make(normal,false),roughnessMap:make(rough,false)};curbMaps.set(key,maps);return maps;
 }
 
-// Every 1.2 m block of kerb is its own: the texture is read mirrored or not, the paint older or
-// fresher and a little warmer or cooler, worn through to the concrete in its own patches, chipped
-// at its ends, with rubber on the track side (heavier where the track bends: kerbData.x) and dust on
-// the outer side that change along the lap, so the 2.4 m tile never repeats.
+// Every 1.2 m block of kerb is its own: the paint older or fresher and a little warmer or cooler, worn through to the
+// concrete in its own patches (first where the tyres ride: the track side, the bends, kerbData.x), chipped at its ends,
+// with the tyres' black streaks along it and dust on the outer side, all by the kerb's own metres: nothing repeats.
 function kerbPatch(shader,paint=KERB_PAINT){
- Object.assign(shader.uniforms,ROAD_WEATHER,{kerbPaintA:{value:paint[0]},kerbPaintB:{value:paint[1]}});
+ Object.assign(shader.uniforms,ROAD_WEATHER,{kerbPaintA:{value:paint[0]},kerbPaintB:{value:paint[1]},groundNoiseMap:{value:groundNoiseTexture()}});
  shader.vertexShader=shader.vertexShader.replace('#include <common>','#include <common>\nattribute vec2 kerbData;\nvarying vec2 vKerbData;').replace('#include <begin_vertex>','#include <begin_vertex>\nvKerbData=kerbData;');
  shader.fragmentShader=shader.fragmentShader.replace('#include <common>',`#include <common>
 varying vec2 vKerbData;uniform float roadWetness;uniform vec3 kerbPaintA,kerbPaintB;
-float kerbHash(vec2 p){return fract(sin(dot(p,vec2(127.1,311.7)))*43758.5453);}
-float kerbNoise(vec2 p){vec2 i=floor(p),f=fract(p);f=f*f*(3.0-2.0*f);return mix(mix(kerbHash(i),kerbHash(i+vec2(1,0)),f.x),mix(kerbHash(i+vec2(0,1)),kerbHash(i+vec2(1,1)),f.x),f.y);}`).replace('#include <map_fragment>',`
+${GROUND_NOISE_GLSL}
+float kerbHash(vec2 p){return fract(sin(dot(p,vec2(127.1,311.7)))*43758.5453);}`).replace('#include <map_fragment>',`
 float kerbBlock=floor(vMapUv.y*2.0),kerbAlong=fract(vMapUv.y*2.0);
 vec2 kerbSeed=vec2(kerbBlock,vKerbData.y);
 float kb=kerbHash(kerbSeed+.3),kb2=kerbHash(kerbSeed+5.7),kb3=kerbHash(kerbSeed+9.1);
-vec2 kerbUv=vec2(vMapUv.x,kb>.5?(kerbBlock+1.0-kerbAlong)*.5:vMapUv.y);
-vec4 sampledDiffuseColor=textureGrad(map,kerbUv,dFdx(vMapUv),dFdy(vMapUv));
 // The two paints from the kerb's own coordinate (a block of each every 1.2 m): their join blended over a pixel, and a
 // dark sawn seam about a centimetre wide at every block's end, both as sharp up close as far off.
 float kerbQ=fract(vMapUv.y),kerbSide=kerbQ<.5?-min(kerbQ,.5-kerbQ):min(kerbQ-.5,1.0-kerbQ),kerbStep=max(fwidth(vMapUv.y),1e-6);
-float kerbSeam=1.0-.3*(1.0-smoothstep(.0035,.0035+kerbStep*3.6,abs(kerbSide)*2.4))*(1.0-smoothstep(.004,.012,kerbStep*2.4));
-diffuseColor.rgb*=sampledDiffuseColor.rgb*mix(kerbPaintA,kerbPaintB,smoothstep(-kerbStep,kerbStep,kerbSide))*kerbSeam;
-// Metres across the kerb (0 at the road) and along the lap.
-vec2 kp=vec2(vMapUv.x*1.05,vMapUv.y*2.4);
-diffuseColor.rgb*=(.88+.18*kb2)*mix(vec3(1.0),vec3(1.05,1.0,.9),kb3);
-// The fine wear and the chips (2-10 cm) fade to their average once a pixel covers them (a kerb far ahead at a
-// grazing look): MSAA does not filter shading, they would sparkle along the seams.
-float kerbPx=length(fwidth(kp)),kerbFine=1.0-smoothstep(.015,.045,kerbPx),kerbMid=1.0-smoothstep(.05,.15,kerbPx);
-float kerbWear=smoothstep(.62-kerbPx*.3,.8+kerbPx*.3,kerbNoise(kp*vec2(4.0,2.6)+kb*17.0)*.6+mix(.5,kerbNoise(kp*vec2(11.0,9.0)+kb2*9.0),kerbMid)*.22+mix(.5,kerbNoise(kp*vec2(46.0,38.0)),kerbFine)*.18)*(.2+.8*kb3*kb3);
-diffuseColor.rgb=mix(diffuseColor.rgb,diffuseColor.rgb*.45+vec3(.1,.095,.09),kerbWear*.6);
+float kerbSeam=1.0-.45*(1.0-smoothstep(.0035,.0035+kerbStep*3.6,abs(kerbSide)*2.4))*(1.0-smoothstep(.004,.012,kerbStep*2.4));
+// Metres across the kerb (0 at the road) and along the lap. The fields' mip levels take the fine ones to their mean
+// once a pixel covers them (a kerb far ahead at a grazing look): MSAA does not filter shading, they would sparkle.
+vec2 kp=vec2(vMapUv.x*1.05,vMapUv.y*2.4+vKerbData.y*37.0);float kerbPx=length(fwidth(kp));
+vec4 kerbBroad=groundNoise4(kp*vec2(.9,.31)),kerbPatchy=groundNoise4(kp*vec2(4.1,2.7)+3.3),kerbSpeck=groundNoise4(kp*vec2(23.0,17.0)+7.1),kerbGrain=groundNoise4(kp*vec2(71.0,63.0));
+vec3 kerbPaint=mix(kerbPaintA,kerbPaintB,smoothstep(-kerbStep,kerbStep,kerbSide))*(.72+.24*kb2)*mix(vec3(1.0),vec3(1.05,1.0,.9),kb3)*(.88+.16*kerbPatchy.g+.1*kerbGrain.g);
+// Paint faded by the sun goes chalky, more on the old blocks.
+kerbPaint=mix(kerbPaint,vec3(dot(kerbPaint,vec3(.2126,.7152,.0722)))*1.05+.03,.1+.22*kb*kerbBroad.g);
+vec3 kerbConcrete=vec3(.215,.205,.188)*(.72+.36*kerbGrain.r+.2*kerbSpeck.g);
+float kerbUse=(1.0-smoothstep(.1,.8,vMapUv.x))*(.35+.65*vKerbData.x),kerbRidge=.5+.5*cos(vMapUv.y*37.699);
+float kerbField=kerbPatchy.r*.38+kerbBroad.r*.24+kerbSpeck.r*.22+kerbGrain.b*.16+kerbUse*.12+kerbRidge*.035;
+float kerbLine=mix(.76,.6,kb3*kb3),kerbWear=smoothstep(kerbLine-.02-kerbPx*.5,kerbLine+.03+kerbPx*.5,kerbField);
+diffuseColor.rgb*=mix(kerbPaint,kerbConcrete,kerbWear*.92)*kerbSeam;
 float kerbEnd=min(kerbAlong,1.0-kerbAlong)*1.2;
 // Chips knocked out of the paint near the block's ends: round flakes of 1-3 cm, each its own place in its cell.
 vec2 chipGrid=kp*vec2(26.0,20.0),chipCell=floor(chipGrid),chipAt=(fract(chipGrid)-.5-(vec2(kerbHash(chipCell+kb*31.0+.7),kerbHash(chipCell+kb*31.0+3.3))-.5)*.5)/vec2(26.0,20.0);
-float chipR=.006+.01*kerbHash(chipCell+kb*13.0+5.1);
+float chipR=.006+.01*kerbHash(chipCell+kb*13.0+5.1),kerbFine=1.0-smoothstep(.015,.045,kerbPx);
 float kerbChip=mix(.12,step(.8,kerbHash(chipCell+kb*31.0))*(1.0-smoothstep(chipR-kerbPx*.7,chipR+kerbPx*.7,length(chipAt))),kerbFine)*(1.0-smoothstep(.04,.14+kerbPx,kerbEnd))*step(.35,kb2);
-diffuseColor.rgb*=1.0-kerbChip*.5;
-float kerbRubber=(1.0-smoothstep(.05,.6,vMapUv.x))*(.2+.8*vKerbData.x)*(.35+.65*kerbNoise(vec2(vMapUv.x*7.0,kp.y*.4)+kb))*smoothstep(.15,.65,kerbNoise(vec2(kp.y*.06,vKerbData.y*3.0+1.0)));
-diffuseColor.rgb=mix(diffuseColor.rgb,vec3(.03,.028,.026),clamp(kerbRubber*.7,0.0,.75));
-float kerbDust=smoothstep(.5,1.0,vMapUv.x)*smoothstep(.3,.8,kerbNoise(vec2(kp.y*.15,vKerbData.y+5.1)));
-diffuseColor.rgb=mix(diffuseColor.rgb,diffuseColor.rgb*.7+vec3(.06,.05,.035),kerbDust*.45);
+diffuseColor.rgb=mix(diffuseColor.rgb,kerbConcrete*.8,kerbChip*.7);
+// Rubber: the streaks of the tyres that rode it, thin lines along the kerb that start and stop, over a film that is
+// heavier where the track bends, and all of it thicker on the ridges' tops.
+float kerbStreak=smoothstep(.52,.78,groundNoise4(vec2(kp.x*13.0,kp.y*.21)+kerbSeed.y).r*.62+groundNoise4(vec2(kp.x*37.0,kp.y*.35)).g*.38)*smoothstep(.3,.6,groundNoise4(vec2(kp.y*.07,kp.x*.7+4.0)).b);
+float kerbFilm=smoothstep(.35,.75,kerbBroad.b*.6+kerbPatchy.b*.4)*.45;
+float kerbRubber=clamp((kerbStreak*(.4+.6*vKerbData.x)+kerbFilm*(.25+.75*vKerbData.x))*(1.0-smoothstep(.35,1.0,vMapUv.x))*(.75+.4*kerbRidge),0.0,.85);
+diffuseColor.rgb=mix(diffuseColor.rgb,vec3(.032,.03,.028)*(.8+.4*kerbGrain.r),kerbRubber*.85);
+// Dust and grit from the verge on the outer side and in the ridges' feet.
+float kerbDust=clamp(smoothstep(.45,1.0,vMapUv.x+(kerbPatchy.a-.5)*.5)*smoothstep(.25,.7,kerbBroad.a)*(.5+.5*kerbSpeck.b)+(1.0-kerbRidge)*.12*kerbSpeck.a,0.0,.8);
+diffuseColor.rgb=mix(diffuseColor.rgb,vec3(.17,.14,.1)*(.8+.4*kerbGrain.a),kerbDust*.6);
 // Wet paint: a little darker and glassy (wet kerbs are as slippery as they look).
 diffuseColor.rgb*=1.0-.3*roadWetness;
 `).replace('#include <roughnessmap_fragment>',`#include <roughnessmap_fragment>
-roughnessFactor=clamp(roughnessFactor-kerbRubber*.18+kerbWear*.06+kerbDust*.05,.35,1.0);
-roughnessFactor=mix(roughnessFactor,.12,roadWetness);`);
+roughnessFactor=clamp(roughnessFactor-kerbRubber*.18+kerbWear*.12+kerbDust*.08,.35,1.0);
+roughnessFactor=mix(roughnessFactor,.12+kerbWear*.15,roadWetness);`);
  carShadowPatch(shader);
 }
 
@@ -311,7 +315,7 @@ export function createCurbs(data,{quality='alto'}={}){
  const maps=curbTextures(),paint=(data.meta.kerb_colors??['#e2b22e','#1a7034']).map(c=>new THREE.Color(c)),material=new THREE.MeshStandardMaterial({name:'Zebra_pintada',map:maps.map,normalMap:maps.normalMap,roughnessMap:maps.roughnessMap,normalScale:new THREE.Vector2(.6,.6),roughness:.88,metalness:0,side:THREE.DoubleSide});
  material.detailNormalMap=maps.normalMap;material.detailRoughnessMap=maps.roughnessMap;
  // Each block weathered on its own; the cars' crisp shadows fall on the kerbs too (car-shadow.js).
- material.onBeforeCompile=shader=>kerbPatch(shader,paint);material.customProgramCacheKey=()=>'kerb-blocks-car-shadow-v4';
+ material.onBeforeCompile=shader=>kerbPatch(shader,paint);material.customProgramCacheKey=()=>'kerb-blocks-car-shadow-v5';
  root.userData.setQuality=value=>{
   const detail=TRACK_DETAIL[trackQuality(value)];
   const normal=detail.shader?maps.normalMap:null;
@@ -383,27 +387,51 @@ export function createGuardrails(data,{quality='alto'}={}){
  const root=new THREE.Group(),closed=data.meta.id==='curvelo';root.name=closed?'Guardrail_circuito_completo':'Guardrails_trechos_Interlagos';
  const positions=[],uvs=[],indices=[],postPoints=[],reflectorPoints=[],L=data.meta.reconstructed_xy_m;
  const profile=[[.34,0],[.44,.10],[.56,0],[.68,.10],[.8,0],[.91,.06]];
- const metal=new THREE.MeshStandardMaterial({name:'Aco_galvanizado',color:0xaab6c0,metalness:.72,roughness:.37,side:THREE.DoubleSide});
- const railMetal=metal.clone();railMetal.name='Guardrail_galvanizado';
+ const metal=new THREE.MeshStandardMaterial({name:'Aco_galvanizado',color:0x7b7e7d,metalness:.45,roughness:.6,side:THREE.DoubleSide});
+ // (Dull zinc is a mostly matt grey: more metallic than this, the half of the lap where the beam's face is in its own shade
+ // had a black band along it, darker than its posts; much paler, the half in the sun is a white one.)
+ const railMetal=metal.clone();railMetal.name='Guardrail_galvanizado';railMetal.color.set(0x9b9e9d);railMetal.metalness=.3;
  railMetal.onBeforeCompile=shader=>{
   shader.vertexShader=shader.vertexShader.replace('#include <common>','#include <common>\nvarying vec2 vRailUv;');
   shader.vertexShader=shader.vertexShader.replace('#include <begin_vertex>','#include <begin_vertex>\nvRailUv=uv;');
-  shader.fragmentShader=shader.fragmentShader.replace('#include <common>','#include <common>\nvarying vec2 vRailUv;');
+  shader.fragmentShader=shader.fragmentShader.replace('#include <common>',`#include <common>
+varying vec2 vRailUv;float railWorn;
+float railBell(float x){return exp(-x*x);}
+float railHash(vec2 p){return fract(sin(dot(p,vec2(127.1,311.7)))*43758.5453);}
+float railNoise(vec2 p){vec2 i=floor(p),f=fract(p);f=f*f*(3.0-2.0*f);return mix(mix(railHash(i),railHash(i+vec2(1.0,0.0)),f.x),mix(railHash(i+vec2(0.0,1.0)),railHash(i+1.0),f.x),f.y);}`);
   shader.fragmentShader=shader.fragmentShader.replace('#include <color_fragment>',`#include <color_fragment>
-// Four-metre pressed panels, shaded lower lip and seams: broad details read at speed.
-float panel=abs(fract(vRailUv.x)-.5);
-float railSeam=(1.0-smoothstep(.0,max(fwidth(vRailUv.x),.006),.5-panel));
-float railDirt=1.0-smoothstep(.0,.46,vRailUv.y);
-diffuseColor.rgb*=1.0-.14*railDirt-.15*railSeam;
-#if ROAD_DETAIL > 1
-vec2 flakes=floor(vRailUv*vec2(180.0,24.0));
-float zinc=fract(sin(dot(flakes,vec2(127.1,311.7)))*43758.5453);
-float zincFade=1.0-smoothstep(.5,1.5,length(fwidth(vRailUv*vec2(180.0,24.0))));
-diffuseColor.rgb*=1.0+(zinc-.5)*.12*zincFade;
+// Four-metre pressed panels that have stood in the weather for years: the valleys of the wave in their own shade, the
+// lap of one panel over the next with its eight bolts, zinc gone dull in clouds and rain streaks, rust where the laps
+// hold water, tyre black and scrapes where cars have leaned on it. (The clean pale steel mirrored the sky's blue.)
+float railAlong=vRailUv.x*4.0,railUp=vRailUv.y,railLap=(fract(vRailUv.x+.5)-.5)*4.0,railPx=max(fwidth(railAlong),.004);
+float railValley=railBell((railUp-.386)*13.0)+railBell((railUp-.807)*13.0)+railBell(railUp*11.0);
+float railSeam=(1.0-smoothstep(.004,.004+railPx,abs(railLap)))*min(1.0,.012/railPx+.25);
+diffuseColor.rgb*=1.0-.2*min(1.0,railValley)-.5*railSeam;railWorn=.55;
+#if ROAD_DETAIL == 0
+diffuseColor.rgb*=.8;
+#else
+float railCloud=railNoise(vec2(railAlong*.55,railUp*2.0)),railStreak=railNoise(vec2(railAlong*9.0,railUp*1.3+4.0));
+float railNear=1.0-smoothstep(.02,.09,railPx);
+diffuseColor.rgb*=mix(.84,1.12,railCloud)*(1.0-.16*railNear*railStreak);
+float railRust=smoothstep(.5,.85,railNoise(vec2(railAlong*5.0+3.0,railUp*4.0)))*(.75*exp(-abs(railLap)*7.0)+.22*step(.55,railCloud)*(1.0-smoothstep(.0,.3,railUp)));
+diffuseColor.rgb=mix(diffuseColor.rgb,vec3(.16,.075,.035),railRust);
+float railHit=smoothstep(.66,.84,railNoise(vec2(railAlong*.16,2.7)))*smoothstep(.35,.8,railNoise(vec2(railAlong*.7,railUp*11.0)))*(1.0-railValley*.8);
+diffuseColor.rgb=mix(diffuseColor.rgb,vec3(.035),clamp(railHit,0.0,1.0)*.6);
+vec2 railBolt=vec2(abs(railLap)-.1,(fract(railUp*4.0)-.5)*.1425);
+diffuseColor.rgb*=1.0-.55*(1.0-smoothstep(.011,.019,length(railBolt)))*railNear+.35*(1.0-smoothstep(.006,.011,length(railBolt+vec2(.004,-.005))))*railNear;
+railWorn=clamp(.25+.5*railCloud+railRust+railHit*.5,0.0,1.0);
 #endif
-`);
+`).replace('#include <roughnessmap_fragment>',`#include <roughnessmap_fragment>
+roughnessFactor=mix(.4,.8,railWorn);`).replace('#include <metalnessmap_fragment>',`#include <metalnessmap_fragment>
+metalnessFactor*=1.0-.65*railWorn;`).replace('#include <lights_fragment_end>',`#include <lights_fragment_end>
+#if NUM_DIR_LIGHTS > 0
+// The sky's light knows no ground: what the sunlit road and verge a metre away throw back on the beam, most of the light
+// its shaded side has (more of it than they would, the fill of the sky being thin here). It goes with the sun: a plain lift
+// made the rail glow at night.
+reflectedLight.indirectDiffuse+=directionalLights[0].color*max(dot(directionalLights[0].direction,viewMatrix[1].xyz),0.0)*vec3(.31,.315,.32)*BRDF_Lambert(material.diffuseContribution);
+#endif`);
  };
- railMetal.customProgramCacheKey=()=>`galvanized-rail-v1-${railMetal.defines.ROAD_DETAIL}`;
+ railMetal.customProgramCacheKey=()=>`galvanized-rail-v5-${railMetal.defines.ROAD_DETAIL}`;
  let segments=0,coverage=0,sections=0;
  for(const side of [-1,1])for(const {from,to,stations} of barrierLines(data)[side]){
   coverage+=to-from;sections++;const base=positions.length/3,last=stations.length-1;
@@ -412,9 +440,10 @@ diffuseColor.rgb*=1.0+(zinc-.5)*.12*zincFade;
   for(let i=0;i<=last;i++){
    const {s,node,p,x,y,z:ground,ox,oy}=stations[i];
    for(const [height,ridge] of profile){positions.push(x-ox*ridge,ground+height,-(y-oy*ridge));uvs.push(s/4,(height-.34)/.57);}
-   // Posts every 4 m as before (even samples and the section's ends), reaching 1 m into the ground, so they meet it
-   // where a bank beside the road was cut back.
-   if(node===undefined?!(to===L&&i===last):node%2===0)postPoints.push({x,y:ground,z:-y,heading:Math.atan2(p[8],p[7])});
+   // Posts every 4 m as before (even samples and the section's ends), reaching 1.1 m into the ground, so they meet it
+   // where a bank beside the road was cut back; behind the beam and just under its top edge, as they are bolted (on the
+   // beam's own line they stood in front of it like fence pales).
+   if(node===undefined?!(to===L&&i===last):node%2===0)postPoints.push({x:x+ox*.1,y:ground-.13,z:-(y+oy*.1),heading:Math.atan2(p[8],p[7])});
    if(i>0){segments++;for(let j=0;j<profile.length-1;j++){const k=base+(i-1)*profile.length+j,b=k+profile.length;indices.push(k,b,k+1,b,b+1,k+1);}}
   }
   // Amber catchlights repeat every 14 m on actual guardrail strips only. No posts are
@@ -459,58 +488,74 @@ function brakeZones(data){return data.meta.brake_zones??(data.meta.id==='curvelo
 function concreteZones(data){return (data.meta.surface_zones??[]).filter(z=>z.kind==='concreto').map(z=>[z.from,z.to]);}
 // One asphalt on every circuit made them read as the same track: each road has its own age. tone and
 // tint lift the aggregate (old asphalt greys, a new one is near black), tar shifts how much of the lap
-// has sealed cracks (-.3 a new road .. +.1 an old one), repair is the share of 47 m stretches patched.
+// has sealed cracks (-.3 a new road .. +.1 an old one), repair is the share of 47 m stretches patched, coarse how
+// open its aggregate stands (a worn road's stones out of the bitumen) and dust the earth blown over its edges
+// (linear: the red ground of Paraná and Goiás, a city street's dark gutter grime).
 // Game art from each venue's history (circuits.js), not measurements; meta.asphalt overrides it.
+const DUST={clay:[.2,.155,.11],red:[.21,.125,.075],pale:[.22,.19,.14],street:[.06,.056,.05]};
 export const ASPHALT_PROFILES=Object.freeze({
- interlagos:{tone:1,tint:[1,1,1],tar:0,repair:.21},
- chapeco:{tone:.84,tint:[.99,.99,1.01],tar:-.3,repair:.03},
- goiania:{tone:.9,tint:[1,.995,1],tar:-.14,repair:.08},
- brasilia:{tone:.94,tint:[1,1,1.01],tar:-.08,repair:.12},
- cascavel:{tone:1.07,tint:[1.035,1,.955],tar:.05,repair:.26},
- piracicaba:{tone:1.1,tint:[1.02,1,.97],tar:.1,repair:.3},
- curvelo:{tone:1.06,tint:[1.03,1,.96],tar:.04,repair:.24}
+ interlagos:{tone:1,tint:[1,1,1],tar:0,repair:.21,coarse:1,dust:DUST.clay},
+ chapeco:{tone:.8,tint:[.99,.995,1.01],tar:-.3,repair:.03,coarse:.8,dust:DUST.red},
+ goiania:{tone:.9,tint:[1,1,1],tar:-.14,repair:.08,coarse:.9,dust:DUST.red},
+ brasilia:{tone:.88,tint:[1,1,1.01],tar:-.16,repair:.06,coarse:.85,dust:DUST.red},
+ cascavel:{tone:1.1,tint:[1.03,1,.965],tar:.05,repair:.26,coarse:1.15,dust:DUST.red},
+ piracicaba:{tone:1.14,tint:[1.015,1,.975],tar:.1,repair:.3,coarse:1.25,dust:DUST.red},
+ curvelo:{tone:1.08,tint:[1.02,1,.97],tar:.04,repair:.24,coarse:1.1,dust:DUST.pale},
+ guaratiba:{tone:.82,tint:[.99,1,1.01],tar:-.3,repair:.03,coarse:.8,dust:DUST.pale},
+ velocitta:{tone:.92,tint:[1,1,1],tar:-.12,repair:.08,coarse:.9,dust:DUST.red},
+ chapada:{tone:.98,tint:[1.01,1,.985],tar:-.05,repair:.12,coarse:1.05,dust:DUST.red},
+ floripa:{tone:.86,tint:[1,1,1.005],tar:.07,repair:.36,coarse:.9,dust:DUST.street},
+ minhocao:{tone:.94,tint:[1.005,1,.99],tar:.1,repair:.4,coarse:1,dust:DUST.street},
+ pampulha:{tone:.9,tint:[1,1,1],tar:.06,repair:.32,coarse:.95,dust:DUST.street}
 });
 export function asphaltProfile(data){return {...ASPHALT_PROFILES.interlagos,...(ASPHALT_PROFILES[placeOf(data.meta?.id)]??{}),...(data.meta?.asphalt??{})};}
-const glsl=v=>Number(v).toFixed(4);
-// The grain's eight variants (the shader's grainVariant): cos and sin of i*2.39 rad and an offset.
-const GRAIN_VARIANTS=Array.from({length:8},(_,i)=>{const f=x=>x-Math.floor(x);return `vec4(${[Math.cos(i*2.39),Math.sin(i*2.39),f(Math.sin(3.1*(i+1))*43.7),f(Math.sin(7.3*(i+1))*43.7)].map(glsl).join(',')})`;});function zoneSum(zones,fn,L){
+// The road's mean colour (linear albedo) and the dust on it, for the ground beside it too (landscape.js).
+const ASPHALT_GREY=[.106,.1065,.1075];
+export function asphaltTone(data){const a=asphaltProfile(data);return {color:a.tint.map((v,i)=>v*a.tone*ASPHALT_GREY[i]),dust:a.dust};}
+const glsl=v=>Number(v).toFixed(4),glsl3=v=>`vec3(${v.map(glsl).join(',')})`;
+// The packed aggregate (scripts/gerar_chao.py: brightness over its mean, slope x and y) and its tile in metres.
+export const ASPHALT_FILE='asfalto_v4.jpg',ASPHALT_TEXELS=1024;
+function zoneSum(zones,fn,L){
  const parts=[];for(let [a,b] of zones){a=((a%L)+L)%L;b=((b%L)+L)%L;if(a<=b)parts.push([a,b]);else{parts.push([a,L+40]);parts.push([-40,b]);}}
  return parts.map(([a,b])=>`${fn}(s,${a.toFixed(1)},${b.toFixed(1)})`).join('+')||'0.0';
 }
+// Curvelo's service lane is laid over the lap's asphalt where it leaves it and where it comes back (pit-lane.js pitLane,
+// drawn by pitstop.js): there it is drawn as the lap is, in the lap's own metres, and no earth lies on an edge that has
+// road beside it (roadBeside): the lane's two dusty edges ran across the lap as tan wedges, cut square at its ends.
+const LANE_OVER_LAP=`float roadBeside=0.0,laneU=mod(s+150.0,1250.0);
+if(laneU<300.0){
+ float middle=${CURVELO_PIT.offset.toFixed(1)}*smoothstep(0.0,80.0,laneU)*(1.0-smoothstep(220.0,300.0,laneU));bool lane=width<7.0;
+ if(lane&&abs(d+middle)<7.0){d+=middle;width=14.0;lane=false;}
+ if(lane)roadBeside=1.0-smoothstep(7.0,9.0,abs(middle+sign(d)*${CURVELO_PIT.halfWidth.toFixed(1)}));
+ else if(d>0.0)roadBeside=smoothstep(5.0,7.0,middle+${CURVELO_PIT.halfWidth.toFixed(1)})*(1.0-smoothstep(7.0,9.0,middle-${CURVELO_PIT.halfWidth.toFixed(1)}));
+}
+`;
 // Metres throughout: the road detail stays attached to the measured surface.
 // These wear patterns are game art, not surveyed marks of the real circuit.
 export async function createTrackSurface(renderer,data,{quality='alto'}={}){
- const loader=new THREE.TextureLoader();
- const [texture,normalMap,roughnessMap,grainMap]=await Promise.all([...['diff','nor_gl','rough'].map(kind=>`asfalto_${kind}_v3.jpg`),'asfalto_grao_v2.jpg'].map(file=>loader.loadAsync(`./assets/texturas/${file}`)));
- texture.colorSpace=THREE.SRGBColorSpace;
+ const texture=await new THREE.TextureLoader().loadAsync(`./assets/texturas/${ASPHALT_FILE}`);
  const maxAnisotropy=renderer.capabilities.getMaxAnisotropy(),anisotropy=Math.min(TRACK_DETAIL[trackQuality(quality)].anisotropy,maxAnisotropy);
- for(const map of [texture,normalMap,roughnessMap,grainMap]){
-  map.wrapS=map.wrapT=THREE.RepeatWrapping;map.anisotropy=anisotropy;map.minFilter=THREE.LinearMipmapLinearFilter;
- }
- const asphalt=asphaltProfile(data),L=data.meta.reconstructed_xy_m,material=new THREE.MeshStandardMaterial({name:'Asfalto_PBR_circuito_v5',map:texture,normalMap,normalScale:new THREE.Vector2(.6,.6),roughnessMap,roughness:1,metalness:0});
+ texture.wrapS=texture.wrapT=THREE.RepeatWrapping;texture.anisotropy=anisotropy;texture.minFilter=THREE.LinearMipmapLinearFilter;
+ const asphalt=asphaltProfile(data),L=data.meta.reconstructed_xy_m,material=new THREE.MeshStandardMaterial({name:'Asfalto_PBR_circuito_v5',map:texture,roughness:1,metalness:0});
  const materials=new Set([material]);
  // The shader sets the asphalt's tone from the scanned aggregate.
  material.color.setRGB(1,1,1);
- // Kept on the material so a circuit change disposes it with the other maps.
- material.grainMap=grainMap;
- const grainAnisotropy={value:anisotropy},roadMotion={value:new THREE.Vector3()};
+ const roadAnisotropy={value:anisotropy},roadBump={value:TRACK_DETAIL[trackQuality(quality)].normal},roadMotion={value:new THREE.Vector3()},roadPace={value:0};
  material.onBeforeCompile=shader=>{
-  shader.uniforms.grainMap={value:grainMap};shader.uniforms.grainAnisotropy=grainAnisotropy;shader.uniforms.roadMotion=roadMotion;Object.assign(shader.uniforms,ROAD_WEATHER);
+  Object.assign(shader.uniforms,ROAD_WEATHER,{groundNoiseMap:{value:groundNoiseTexture()},roadAnisotropy,roadBump,roadMotion,roadPace});
   shader.vertexShader=shader.vertexShader.replace('#include <common>','#include <common>\nattribute vec4 roadData;\nvarying vec4 vRoad;');
   shader.vertexShader=shader.vertexShader.replace('#include <begin_vertex>','#include <begin_vertex>\nvRoad=roadData;');
-  shader.fragmentShader=shader.fragmentShader.replace('#include <common>',`#include <common>
-varying vec4 vRoad;uniform float roadWetness,roadRain,roadTime;
+  // (after the map's own declaration, which stonesAt reads)
+  shader.fragmentShader=shader.fragmentShader.replace('#include <map_pars_fragment>',`#include <map_pars_fragment>
+varying vec4 vRoad;uniform float roadWetness,roadRain,roadTime,roadAnisotropy,roadBump,roadPace;uniform vec3 roadMotion;
+${GROUND_NOISE_GLSL}
 float roadHash(vec2 p){return fract(sin(dot(p,vec2(127.1,311.7)))*43758.5453);}
-float roadNoise(vec2 p){vec2 i=floor(p),f=fract(p);f=f*f*(3.0-2.0*f);return mix(mix(roadHash(i),roadHash(i+vec2(1,0)),f.x),mix(roadHash(i+vec2(0,1)),roadHash(i+vec2(1,1)),f.x),f.y);}
-// The grain map's eight variants: cos and sin of a turn that keeps the 6 m tile off any lattice (quarter
-// turns would all share one), and an offset; picked by comparisons, no trig and no indexed array (ANGLE
-// turns those into slow code).
-vec4 grainVariant(float i){return i<4.0?(i<2.0?(i<1.0?${GRAIN_VARIANTS[0]}:${GRAIN_VARIANTS[1]}):(i<3.0?${GRAIN_VARIANTS[2]}:${GRAIN_VARIANTS[3]})):(i<6.0?(i<5.0?${GRAIN_VARIANTS[4]}:${GRAIN_VARIANTS[5]}):(i<7.0?${GRAIN_VARIANTS[6]}:${GRAIN_VARIANTS[7]}));}
+float roadNoise(vec2 p){return groundNoise(p);}
+${TILE_VARIANT_GLSL}// One reading of the packed aggregate, turned: x its brightness over the mean less one, yz its slope along the world's
+// x and z (turned back).
+vec3 stonesAt(vec2 uv,vec2 dx,vec2 dy,vec4 turn){mat2 r=mat2(turn.x,turn.y,-turn.y,turn.x);vec3 t=textureGrad(map,r*uv+turn.zw,r*dx,r*dy).rgb;return vec3(4.0*t.r*t.r-1.0,(t.gb*2.0-1.0)*r);}
 float brakeZone(float s,float a,float b){return smoothstep(a,a+25.0,s)*(1.0-smoothstep(b-15.0,b,s));}
 float slabZone(float s,float a,float b){return smoothstep(a,a+4.0,s)*(1.0-smoothstep(b-4.0,b,s));}
-uniform sampler2D grainMap;
-uniform float grainAnisotropy;
-uniform vec3 roadMotion;
 float brakeAt(float s){return clamp(${zoneSum(brakeZones(data),'brakeZone',L)},0.0,1.0);}
 // A line of this width (metres) at this distance from its middle: thinner than a pixel (px) it
 // fades out instead of growing to a pixel's width.
@@ -576,10 +621,10 @@ float crackSeal(vec2 road,float px){
 `);
   shader.fragmentShader=shader.fragmentShader.replace('#include <map_fragment>',`
 float d=vRoad.x, s=vRoad.y, width=vRoad.z;
-vec2 road=vec2(s,d);
+${data.meta.id==='curvelo'?LANE_OVER_LAP:''}vec2 road=vec2(s,d),ground=vMapUv*2.0;
 float viewDist=length(vViewPosition);
 // Speed cue (setMotion): with the ground running past the camera, the lookups near it widen along
-// the way it runs (roadMotion.xy, in map units) and the grain is drawn stretched along the lap.
+// the way it runs (roadMotion.xy, in map units) and the coarse grain is drawn stretched along the lap.
 float motionNear=roadMotion.z*(1.0-smoothstep(6.0,28.0,viewDist));
 vec2 footX=dFdx(vMapUv),footY=dFdy(vMapUv),blurX=footX,blurY=footY;
 float footDet=footX.x*footY.y-footX.y*footY.x;
@@ -589,58 +634,58 @@ if(motionNear>.001&&abs(footDet)>1e-12){
  vec2 dir=toScreen/max(length(toScreen),1e-6);
  blurX=(footX*dir.x+footY*dir.y)*(1.0+motionNear)+streak;blurY=(footY*dir.x-footX*dir.y)*(1.0+motionNear*2.0);
 }
-// Patchiness at 4, 15 and 60 m in track coordinates: what the grain map no longer carries. The same
-// three noises warp the scan and pick the grain's variants below, so those cost no more lookups.
-float macroA=roadNoise(road*vec2(.25,.34)+vec2(3.7,1.1)),macroB=roadNoise(road*vec2(.067,.12)+vec2(8.2,5.3)),macroC=roadNoise(vec2(s*.0167,d*.05)+vec2(1.3,7.9));
-float trackMacro=(.94+.12*macroA)*(.92+.16*macroB)*(.9+.2*macroC);
-// Scanned race-track asphalt (fresh, near black) weathered to the grey of a circuit in
-// the sun: contrast of the aggregate compressed around a lifted mean, a hint of its tint kept.
-// A slow warp (a metre or so over 15-60 m, a few per cent of stretch) keeps its 2 m tile from lining up.
-vec2 scanUv=vMapUv+(vec2(macroC,macroB)-.5)*vec2(1.6,.8);
-vec3 fine=textureGrad(map,scanUv,blurX,blurY).rgb;
-float fineL=max(dot(fine,vec3(.2126,.7152,.0722)),1e-4);
-vec3 aggregate=vec3(.08*pow(fineL/.0137,.7))*mix(vec3(1.0),fine/fineL,.22)*vec3(${asphalt.tint.map(glsl).join(',')})*${glsl(asphalt.tone)};
-// Coarse grain (asfalto_grao_v2, 6 m a tile, nothing in it longer than half a metre): stones that keep
-// their contrast where the scan's millimetre detail has mipmapped to grey, the texture the eye
-// follows at speed. Each lookup takes a random offset and turn from a noise over the road, and two
-// of them cross-fade where it changes, keeping the contrast, so the tile never lines up again.
-vec2 grainA=vMapUv*.3333,grainDx=blurX*.3333,grainDy=blurY*.3333;
-// The noise is folded (fract) so the eight variants come up about equally often; variant 8 is variant 0
-// again, so the fold leaves no seam.
-float grainK=fract(macroA*2.7)*8.0,grainI=floor(grainK),grainF=fract(grainK),grainJ=mod(grainI+1.0,8.0);
-vec4 varA=grainVariant(grainI),varB=grainVariant(grainJ);
-mat2 rotA=mat2(varA.x,varA.y,-varA.y,varA.x),rotB=mat2(varB.x,varB.y,-varB.y,varB.x);
-vec2 offA=varA.zw,offB=varB.zw;
-// The same stones drawn twelve times longer along the lap, softer: streaks where the road runs past.
-vec2 streakUv=vec2(d*.1667,s*.0139)+vec2(.37,.11),streakDx=dFdx(streakUv),streakDy=dFdy(streakUv);
-#if ROAD_DETAIL > 0
-float grainWb=smoothstep(.25,.75,grainF),grainWa=1.0-grainWb;
-float grainTex=.5+((textureGrad(grainMap,rotA*grainA+offA,rotA*grainDx,rotA*grainDy).r-.5)*grainWa+(textureGrad(grainMap,rotB*grainA+offB,rotB*grainDx,rotB*grainDy).r-.5)*grainWb)/sqrt(grainWa*grainWa+grainWb*grainWb);
-if(motionNear>.001)grainTex=mix(grainTex,.5+(textureGrad(grainMap,streakUv,streakDx,streakDy).r-.5)*.7,motionNear*.75);
+// Patchiness at 4, 15 and 60 m in track coordinates; their spare channels warp the aggregate, pick its variants and
+// make the roughness wander.
+vec4 broadA=groundNoise4(road*vec2(.25,.34)+vec2(3.7,1.1)),broadB=groundNoise4(road*vec2(.067,.12)+vec2(8.2,5.3)),broadC=groundNoise4(vec2(s*.0167,d*.05)+vec2(1.3,7.9));
+float trackMacro=(.95+.1*broadA.r)*(.93+.14*broadB.r)*(.92+.16*broadC.r);
+// How many texels of the aggregate fall in a pixel (levels of its mip chain, as the anisotropic filter picks them):
+// the stones are read at their own size as long as the screen can show them (about 12 m ahead of a car behind the
+// player's), and past that a second reading at 4.7 times the size takes over, so the road keeps a fine texture on the
+// screen at any distance and at speed, instead of going to a flat grey; it fades out in turn before it could shimmer.
+vec2 texelX=footX*${ASPHALT_TEXELS}.0,texelY=footY*${ASPHALT_TEXELS}.0;
+float major=max(length(texelX),length(texelY)),minor=min(length(texelX),length(texelY)),stoneLod=log2(max(max(major/roadAnisotropy,minor),1e-3)),coarseLod=stoneLod-2.23;
+float coarseM=smoothstep(.2,2.2,stoneLod)*(1.0-.75*smoothstep(3.0,5.5,coarseLod));
+// With the ground running past the camera (roadPace, the camera's speed) the millimetric stones blend into a flat grey, in
+// the film's smear as in a real shutter: near it too the coarse reading takes over then, stronger, and the smear draws
+// it out into the streaks the eye reads the speed by.
+float paceM=roadPace*(1.0-smoothstep(18.0,45.0,viewDist));coarseM=max(coarseM,paceM*.9);
+// A slow warp (a metre or so over 15-60 m, a few per cent of stretch) keeps the 2 m tile from lining up.
+vec2 stoneUv=vMapUv+(vec2(broadC.g,broadB.g)-.5)*vec2(1.6,.8),coarseUv=vMapUv*.213+.31;
+vec3 stones=vec3(0.0),coarse=vec3(0.0);
+#if ROAD_DETAIL == 1
+// The light build reads one of the variants, the border between two broken up by a finer field.
+stones=stonesAt(stoneUv,blurX,blurY,tileVariant(floor(fract(broadA.b*2.7+(broadA.g-.5)*.2)*8.0)));
+#elif ROAD_DETAIL > 1
+// Each reading takes a random offset and turn from a noise over the road, and two of them cross-fade where it changes,
+// keeping the contrast. The noise is folded (fract) so the eight variants come up about equally often; variant 8 is
+// variant 0 again, so the fold leaves no seam.
+float stoneK=fract(broadA.b*2.7)*8.0,stoneI=floor(stoneK),stoneF=fract(stoneK);
+float stoneB=smoothstep(.2,.8,stoneF),stoneA=1.0-stoneB;
+stones=(stonesAt(stoneUv,blurX,blurY,tileVariant(stoneI))*stoneA+stonesAt(stoneUv,blurX,blurY,tileVariant(mod(stoneI+1.0,8.0)))*stoneB)/sqrt(stoneA*stoneA+stoneB*stoneB);
 #else
-// One lookup: the nearer variant, and near the moving camera the streaked one, dithered in.
-bool streaked=motionNear*.75>roadHash(floor(vec2(d*40.0,s*5.0))),useB=grainF>.5;
-mat2 rotSel=useB?rotB:rotA;
-float grainTex=textureGrad(grainMap,streaked?streakUv:rotSel*grainA+(useB?offB:offA),streaked?streakDx:rotSel*grainDx,streaked?streakDy:rotSel*grainDy).r;
-if(streaked)grainTex=.5+(grainTex-.5)*.7;
+stones=stonesAt(stoneUv,blurX,blurY,${TILE_VARIANTS[0]});
 #endif
-// The map flattens as its mip level rises, so its contrast is given back as the footprint grows, by no
-// more than a quarter (more read as salt and pepper in mid distance); close up, where a texel
-// covers several pixels, the scan carries the detail and the grain steps back, unless it streaks.
-vec2 grainPx=footX*.3333*2048.0,grainPy=footY*.3333*2048.0;
-float grainMajor=max(length(grainPx),length(grainPy)),grainMinor=min(length(grainPx),length(grainPy));
-float grainLod=log2(max(max(grainMajor/grainAnisotropy,grainMinor),1e-3));
-float grain=(grainTex-.5)*min(.7*exp2(max(grainLod,0.0)*max(grainLod,0.0)*.045),1.25)*max(mix(.3,1.0,smoothstep(-1.5,.5,grainLod)),motionNear);
+if(coarseM>.004)coarse=stonesAt(coarseUv,blurX*.213,blurY*.213,${TILE_VARIANTS[3]});
+// The same stones drawn twelve times longer along the lap, softer: streaks where the road runs past.
+vec2 streakUv=vec2(d*.1065,s*.0089)+vec2(.37,.11),streakDx=dFdx(streakUv),streakDy=dFdy(streakUv);
+if(motionNear>.001){
+ vec3 drawn=stonesAt(streakUv,streakDx,streakDy,vec4(1.0,0.0,0.0,0.0));
+ coarse=mix(coarse,vec3(drawn.x*1.1,0.0,0.0),motionNear*.7);coarseM=max(coarseM,motionNear*.8);
+}
+// The stones by the camera at full contrast. A mip level flattens them: it is given back as the footprint grows, by no
+// more than a fifth (more read as salt and pepper in mid distance).
+float grain=stones.x*min(1.02*exp2(max(stoneLod,0.0)*.28),1.22)*(1.0-.4*coarseM)+coarse.x*(.8+.75*paceM)*min(exp2(max(coarseLod,0.0)*.28),1.5)*coarseM;
+grain*=${glsl(asphalt.coarse)};
 // Broad mottling survives speed; fade subpixel detail to prevent shimmering.
 float detailFade=1.0-smoothstep(.08,.45,length(fwidth(vMapUv*3.4)));
 // Lanes of different age along the lap (resurfacing), and gentle patchiness.
 float laneAge=roadNoise(vec2(s*.0032,d*.025+1.7));
-float wear=trackMacro*mix(.92,1.06,laneAge)*mix(1.0,.95+.1*roadNoise(vMapUv*3.4),detailFade);
+float wear=trackMacro*mix(.92,1.06,laneAge);
 float brake=brakeAt(s);
 float path=vRoad.w+(roadNoise(vec2(s*.012,5.3))-.5)*.8;
 float lateral=d-path;
 // Rubbered racing line, darkest where the cars brake.
-float rubber=exp(-pow(lateral/1.7,2.0))*(.24+.24*brake);
+float lineM=exp(-pow(lateral/1.9,2.0)),rubber=lineM*(.3+.22*brake)*(.82+.36*broadB.b);
 // Tyre tracks along the lap: fine darker and polished lines across the band the cars use, faded
 // where they would be thinner than a pixel.
 float acrossPixel=fwidth(d);
@@ -649,7 +694,7 @@ float tyreLines=0.0;
 #if ROAD_DETAIL > 0
 tyreLines=(roadNoise(vec2(d*11.0,s*.025))-.5)*(1.0-smoothstep(.3,.7,acrossPixel*11.0))+(roadNoise(vec2(d*27.0+3.0,s*.06))-.5)*.5*(1.0-smoothstep(.3,.7,acrossPixel*27.0));
 #endif
-rubber+=exp(-pow(lateral/2.9,2.0))*tyreLines*.22;
+rubber+=exp(-pow(lateral/2.9,2.0))*tyreLines*.24;
 float tirePair=exp(-pow((abs(lateral)-.80)/.19,2.0));
 rubber+=tirePair*(.06+.22*brake)*(.3+.7*streak);
 #if ROAD_DETAIL > 1
@@ -705,17 +750,17 @@ if(roadHash(vec2(section,7.6))>=${glsl(1-asphalt.repair)}){
  patchBorder=roadRepair*(1.0-smoothstep(.0,.02+.05*tarBand,min(min(along-patchStart,patchEnd-along),patchHalf-patchSide)))*(.45+.55*tarBand);
 }
 float seam=(1.0-smoothstep(.01,.045,abs(abs(d)-width*.24)))*(.4+.6*roadNoise(vec2(s*.13,d)));
-// Rubber fills the grain on the line.
-float grainTone=max(1.0+grain*3.5*(1.0-.6*clamp(rubber*2.5,0.0,1.0)),.2);
-vec3 asphaltColor=aggregate*wear*grainTone*(1.0-rubber)*(1.0-joint*.3)*(1.0-roadRepair*.24)*(1.0-seam*.12)*(1.0-drop*.3);
+// A neutral grey: the scanned stones over the road's own mean, a warm or cool cast stone by stone, the bitumen between
+// them darker. Rubber fills the grain on the line.
+float filled=1.0-.55*clamp(rubber*2.2,0.0,1.0);
+vec3 aggregate=${glsl3(asphaltTone(data).color)}*(1.0+(broadA.a-.5)*vec3(.03,0.0,-.03));
+vec3 asphaltColor=aggregate*wear*max(1.0+grain*filled,.18)*(1.0-rubber)*(1.0-joint*.3)*(1.0-roadRepair*.2)*(1.0-seam*.1)*(1.0-drop*.3);
 // Paving passes and stretched aggregate give the eye a stable, metre-scale motion
 // reference. Broad bands survive mipmapping; no screen-space speed lines are painted.
 float pavingBand=roadNoise(vec2(d*.65,s*.006));
 float roadFlow=roadNoise(vec2(d*3.8,s*.19));
-asphaltColor*=mix(.92,1.07,pavingBand)*mix(.94,1.05,roadFlow);
-// Pale grit collects at the shoulders, leaving a darker clean line through the bends.
+asphaltColor*=mix(.93,1.06,pavingBand)*mix(.94,1.05,roadFlow);
 float shoulder=smoothstep(width*.36,width*.49,abs(d));
-asphaltColor=mix(asphaltColor,asphaltColor*vec3(1.3,1.22,1.1),shoulder*.55);
 // Each slab is its own pour: tone, a warmer or cooler cast, tar-filled joints 1-3 cm wide, and now and
 // then a crack running in from a corner.
 // Only on concrete stretches: most circuits have none.
@@ -732,13 +777,21 @@ if(concrete>.001){
  float crackAlong=dot(toCorner,crackDir),crackLen=.4+1.1*roadHash(slabId+7.3);
  float slabCrack=roadLine(abs(dot(toCorner,vec2(-crackDir.y,crackDir.x))+(roadNoise(vec2(crackAlong*6.0,slabRow))-.5)*.05),.008,acrossPixel)*step(0.0,crackAlong)*(1.0-smoothstep(crackLen*.7,crackLen,crackAlong))*step(.78,roadHash(slabId+1.1));
  slabJoint=max(slabJoint,slabCrack);
- concreteColor=vec3(.235,.222,.2)*slabTone*mix(vec3(1.035,1.0,.95),vec3(.965,.99,1.035),slabCast)*mix(1.0,trackMacro,.5)*mix(.95,1.04,laneAge)*(1.0+grain*.6)*(1.0-rubber*.75);
+ concreteColor=vec3(.235,.222,.2)*slabTone*mix(vec3(1.035,1.0,.95),vec3(.965,.99,1.035),slabCast)*mix(1.0,trackMacro,.5)*mix(.95,1.04,laneAge)*(1.0+grain*.3)*(1.0-rubber*.75);
  concreteColor=mix(concreteColor,vec3(.035,.033,.031),slabJoint*.75);
 }
-asphaltColor=mix(asphaltColor,asphaltColor*vec3(1.1,1.07,1.0),offLine*.55);
-asphaltColor=mix(asphaltColor,asphaltColor*vec3(1.16,1.1,.98),edge*.6);
+asphaltColor=mix(asphaltColor,asphaltColor*vec3(1.09,1.07,1.03),offLine*.6);
 asphaltColor=mix(asphaltColor,vec3(.02,.019,.018),max(max(tar*.72,patchBorder*.6),marble*.8));
 asphaltColor=mix(asphaltColor,concreteColor,concrete);
+// Earth and grit off the verge: a film over the shoulder, thick in the last hand's breadths, in tongues a few metres
+// long (rain washes it on, the cars' wind sweeps it back), down in the pits first, so the stones' tops stand out of it.
+float inner=width*.5-abs(d),dust=0.0;
+if(inner<1.05||shoulder>0.0){
+vec4 dustA=groundNoiseGrad(ground*.61+vec2(2.3,6.1),footX*1.22,footY*1.22),dustB=groundNoiseGrad(ground*3.3,footX*6.6,footY*6.6);
+dust=(1.0-smoothstep(0.0,.1+.8*dustA.r*dustA.r,inner+(dustB.r-.5)*.24))*(.18+.82*smoothstep(.34,.62,dustA.b*.6+dustB.a*.4));
+dust=clamp(dust*(.55+.5*dustB.g-grain*.6)+shoulder*(.05+.2*dustA.g*dustA.b),0.0,.8)*(1.0-.6*clamp(rubber*2.0,0.0,1.0))${data.meta.id==='curvelo'?'*(1.0-roadBeside)':''};
+asphaltColor=mix(asphaltColor,${glsl3(asphalt.dust)}*(.62+.36*dustB.b),dust);
+}
 diffuseColor.rgb*=asphaltColor;
 // Rain: the soaked stones about half as bright; puddles where the broad noise dips, more at the shoulders and off
 // the racing line (the cars' tyres clear their line), none on the concrete's joints.
@@ -750,59 +803,44 @@ if(roadWetness>0.0){
 }
 `);
   shader.fragmentShader=shader.fragmentShader.replace('#include <roughnessmap_fragment>',`
-// Open aggregate is matte (about .88); the rubbered line is darker and smoother (.68-.75), so the
-// road sheens toward a low sun at grazing angles. Tar, oil and polished stones a little smoother.
-#if ROAD_DETAIL > 0
-float fineRough=textureGrad(roughnessMap,scanUv,blurX,blurY).g;
-#else
-float fineRough=.83;
-#endif
+// Open aggregate is matte (about .86), the stones' worn tops a little less; the rubbered line is darker and smoother
+// (.62-.7), and the whole wanders by metres, so toward a low sun the road's sheen comes and goes along the lap, on the
+// line most of all. Tar and oil a little smoother, dust the dullest.
+float stoneTop=clamp(grain*.5+.5,0.0,1.0);
 // Seen at a grazing angle only the polished tops of the stones show, so the far road is a little smoother.
-float roughnessFactor=clamp(.6+.34*fineRough-clamp((rubber-launch)*3.0,0.0,1.0)*.2-launch*.05-tar*.12-roadRepair*.06+edge*.04+concrete*.04-grain*.1-drop*.2-.12*smoothstep(15.0,80.0,viewDist),.45,1.0);
+float roughnessFactor=clamp(.9-.09*stoneTop+(broadA.g-.5)*.1+(broadB.a-.5)*.1-clamp((rubber-launch)*2.4,0.0,1.0)*.21-launch*.05-tar*.12-roadRepair*.05+concrete*.04+dust*.08-drop*.2-.1*smoothstep(15.0,80.0,viewDist),.45,1.0);
 // Wet: a film of water over the stones (about .3), the puddles near mirrors.
-roughnessFactor=mix(roughnessFactor,mix(.3+.12*fineRough,.05,puddle),roadWetness);
+roughnessFactor=mix(roughnessFactor,mix(.42-.1*stoneTop,.05,puddle),roadWetness);
 `);
   shader.fragmentShader=shader.fragmentShader.replace('#include <normal_fragment_maps>',`
 #if ROAD_DETAIL > 0
-vec3 asphaltN=textureGrad(normalMap,scanUv,blurX,blurY).xyz*2.0-1.0;
-asphaltN.xy*=normalScale*(1.0-.75*max(tar,rubber*.6));
-// Mipmapped normals gradually flatten in the distance instead of making sparkling
-// bright pixels on grazing highlights. Ultra retains a little more nearby aggregate.
-float normalFootprint=length(fwidth(vNormalMapUv))*2048.0;
-asphaltN.xy*=1.0-smoothstep(8.0,96.0,normalFootprint)*.7;
+// The stones' slopes, along the world's x and z. The mip levels flatten them with distance; past a few texels to the
+// pixel they go on fading, instead of making sparkling bright pixels on grazing highlights.
+vec2 bump=(stones.yz*(1.0-.6*smoothstep(1.5,4.5,stoneLod))+coarse.yz*.45*coarseM*(1.0-smoothstep(1.0,4.0,coarseLod)))*roadBump*(1.0-.75*max(tar,rubber*.6))*(1.0-.6*dust);
 // Standing water is flat: the stones under a puddle no longer break up its reflection.
-asphaltN.xy*=1.0-puddle*.9;
+bump*=1.0-puddle*.9;
 // The drops' rings on the standing water: one ring at a time per 45 cm cell, each at its own moment and place,
 // spreading over a third of a second and smoothing out; faded with distance (the pixel would only sparkle).
 if(roadRain>0.0&&puddle>.05){
- vec2 rp=vec2(d,s)*2.2,rid=floor(rp),rf=fract(rp)-.5;
+ vec2 rp=ground*2.2,rid=floor(rp),rf=fract(rp)-.5;
  float ph=fract(roadTime*1.7+roadHash(rid+1.3)),rad=ph*.42;
  vec2 rv=rf-(vec2(roadHash(rid+3.1),roadHash(rid+5.7))-.5)*.4;float rr=length(rv);
  float ring=sin((rr-rad)*55.0)*smoothstep(.07,0.0,abs(rr-rad))*(1.0-ph)*(1.0-smoothstep(10.0,30.0,viewDist));
- asphaltN.xy+=rv/max(rr,1e-3)*ring*.45*puddle*roadRain;
+ bump+=rv/max(rr,1e-3)*ring*.45*puddle*roadRain;
 }
-normal=normalize(tbn*asphaltN);
+normal=normalize(normal+viewMatrix[0].xyz*bump.x+viewMatrix[2].xyz*bump.y);
 #endif
 `);
   carShadowPatch(shader);
  };
- material.customProgramCacheKey=()=> 'opala-track-asphalt-circuit-v10-'+(data.meta.id||'interlagos')+'-'+material.defines.ROAD_DETAIL;
+ material.customProgramCacheKey=()=> 'opala-track-asphalt-circuit-v13-'+(data.meta.id||'interlagos')+'-'+material.defines.ROAD_DETAIL;
  const probe=new TestCar(data),length=data.meta.reconstructed_xy_m;
- const stats={texture:'assets/texturas/asfalto_diff_v3.jpg',normal:'assets/texturas/asfalto_nor_gl_v3.jpg',roughness:'assets/texturas/asfalto_rough_v3.jpg',grain:'assets/texturas/asfalto_grao_v2.jpg',grainTileMetres:6,grainTiling:'stochastic',asphalt,resolution:2048,tileMetres:2,anisotropy:texture.anisotropy,vertices:0,wear:'decorative',pbr:true,motion:0};
+ const stats={texture:`assets/texturas/${ASPHALT_FILE}`,tiling:'stochastic',asphalt,resolution:ASPHALT_TEXELS,tileMetres:2,coarseTileMetres:9.4,anisotropy,vertices:0,wear:'decorative',pbr:true,motion:0};
  function setQuality(value){
   const level=trackQuality(value),detail=TRACK_DETAIL[level],aniso=Math.min(detail.anisotropy,maxAnisotropy);
-  for(const target of materials){
-   if(target.defines?.ROAD_DETAIL!==detail.shader){
-    target.defines={...target.defines,ROAD_DETAIL:detail.shader};
-    target.normalMap=detail.shader?normalMap:null;target.roughnessMap=detail.shader?roughnessMap:null;
-    target.needsUpdate=true;
-   }
-   // Preserve ownership for circuit cleanup even when a low preset detaches these maps.
-   target.grainMap=grainMap;target.detailNormalMap=normalMap;target.detailRoughnessMap=roughnessMap;
-   target.normalScale.setScalar(detail.normal);
-  }
-  for(const map of [texture,normalMap,roughnessMap,grainMap])if(map.anisotropy!==aniso){map.anisotropy=aniso;map.needsUpdate=true;}
-  grainAnisotropy.value=aniso;stats.quality=level;stats.anisotropy=aniso;stats.detail=detail.shader;
+  for(const target of materials)if(target.defines?.ROAD_DETAIL!==detail.shader){target.defines={...target.defines,ROAD_DETAIL:detail.shader};target.needsUpdate=true;}
+  if(texture.anisotropy!==aniso){texture.anisotropy=aniso;texture.needsUpdate=true;}
+  roadAnisotropy.value=aniso;roadBump.value=detail.normal;stats.quality=level;stats.anisotropy=aniso;stats.detail=detail.shader;
  }
  setQuality(quality);
  // MeshStandardMaterial.clone() resets custom defines and does not copy shader hooks.
@@ -810,6 +848,49 @@ normal=normalize(tbn*asphaltN);
  function cloneMaterial(options={}){
   const copy=material.clone();copy.setValues(options);copy.onBeforeCompile=material.onBeforeCompile;copy.customProgramCacheKey=material.customProgramCacheKey;
   materials.add(copy);copy.addEventListener('dispose',()=>materials.delete(copy));setQuality(stats.quality);return copy;
+ }
+ // The paving nobody races on, the shoulders and run-offs beside a lap (curvelo-scene.js): the road's own stones, its tone
+ // and the earth over it by the strip's vertices (color), no rubber, no marks. uv: metres / 2. The light builds read no
+ // texture for it: stones and blotches by arithmetic, near the camera.
+ function apronMaterial(){
+  const apron=new THREE.MeshStandardMaterial({name:'Asfalto_escape',map:texture,roughness:.93,metalness:0,vertexColors:true});
+  apron.onBeforeCompile=shader=>{
+   shader.uniforms.roadWetness=ROAD_WEATHER.roadWetness;
+   shader.fragmentShader=shader.fragmentShader.replace('#include <map_pars_fragment>','#include <map_pars_fragment>\nuniform float roadWetness;\nfloat apronHash(vec2 p){return fract(sin(dot(mod(p,197.0),vec2(12.9898,78.233)))*43758.5453);}\nfloat apronNoise(vec2 p){vec2 i=floor(p),f=fract(p);f=f*f*(3.0-2.0*f);return mix(mix(apronHash(i),apronHash(i+vec2(1.0,0.0)),f.x),mix(apronHash(i+vec2(0.0,1.0)),apronHash(i+1.0),f.x),f.y)-.5;}').replace('#include <map_fragment>',`
+#if ROAD_DETAIL > 1
+float apronNear=texture2D(map,vMapUv).r,apronFar=texture2D(map,mat2(.8,.6,-.6,.8)*vMapUv*.29+.31).r;
+float apronGrain=(4.0*apronNear*apronNear-1.0)*.9+(4.0*apronFar*apronFar-1.0)*.55;
+#else
+vec2 apronAt=mat2(.83,.56,-.56,.83)*vMapUv*2.0;float apronPx=length(fwidth(apronAt));
+float apronGrain=apronNoise(apronAt*24.0)*.7*(1.0-smoothstep(.02,.055,apronPx))+apronNoise(apronAt*4.3+7.0)*.34*(1.0-smoothstep(.1,.3,apronPx));
+#endif
+diffuseColor.rgb*=max(1.0+apronGrain,.2)*(1.0-.48*roadWetness);`).replace('#include <roughnessmap_fragment>','#include <roughnessmap_fragment>\nroughnessFactor-=.5*roadWetness;');
+   carShadowPatch(shader);
+  };
+  apron.customProgramCacheKey=()=>'opala-apron-v2-'+apron.defines.ROAD_DETAIL;
+  materials.add(apron);apron.addEventListener('dispose',()=>materials.delete(apron));setQuality(stats.quality);return apron;
+ }
+ // A gravel trap (Curvelo's): pale crushed stone raked in furrows along the lap, its tone and blotches by the strip's
+ // vertices (color) over the photograph's grain alone (the photograph is of dark, wet stone). uv: metres / 2.
+ function gravelMaterial(map){
+  const gravel=new THREE.MeshStandardMaterial({name:'Brita',map,roughness:1,metalness:0,vertexColors:true});
+  gravel.onBeforeCompile=shader=>{
+   Object.assign(shader.uniforms,{roadWetness:ROAD_WEATHER.roadWetness,groundNoiseMap:{value:groundNoiseTexture()}});
+   shader.fragmentShader=shader.fragmentShader.replace('#include <map_pars_fragment>','#include <map_pars_fragment>\nuniform float roadWetness;uniform sampler2D groundNoiseMap;').replace('#include <map_fragment>',`
+vec2 stoneAt=vMapUv*2.0;vec4 stoneFar=texture2D(groundNoiseMap,stoneAt/23.0),stoneMid=texture2D(groundNoiseMap,stoneAt/5.3+.37);
+float stoneGrain=dot(texture2D(map,vMapUv*.62).rgb,vec3(2.19));
+#if ROAD_DETAIL > 1
+stoneGrain=.5*stoneGrain+.5*dot(texture2D(map,mat2(.8,.6,-.6,.8)*vMapUv*1.7+.31).rgb,vec3(2.19));
+#endif
+// The rake's furrows, half a metre apart, wandering, broken where a car went through; gone before they could shimmer.
+float stoneRow=stoneAt.x+(stoneFar.r-.5)*1.6+(stoneMid.g-.5)*.3,stonePx=fwidth(stoneRow);
+float stoneRake=sin(stoneRow*12.57)*(1.0-smoothstep(.09,.24,stonePx))*smoothstep(.3,.55,stoneFar.b*.6+stoneMid.b*.4);
+diffuseColor.rgb*=max(1.0+(stoneGrain-1.0)*1.5+stoneRake*.17+(stoneMid.r-.5)*.3+(stoneFar.g-.5)*.4,.25)*(1.0-.45*roadWetness);`)
+    .replace('#include <roughnessmap_fragment>','#include <roughnessmap_fragment>\nroughnessFactor-=.25*roadWetness;');
+   carShadowPatch(shader);
+  };
+  gravel.customProgramCacheKey=()=>'opala-brita-v1-'+gravel.defines.ROAD_DETAIL;
+  materials.add(gravel);gravel.addEventListener('dispose',()=>materials.delete(gravel));setQuality(stats.quality);return gravel;
  }
  function geometry(source){
   const g=source.index?source.toNonIndexed():source;
@@ -836,11 +917,12 @@ normal=normalize(tbn*asphaltN);
  const lastEye=new THREE.Vector3(),eyeVelocity=new THREE.Vector2(),SHUTTER=1/60;let hasEye=false;
  function setMotion(camera,dt,strength=1){
   const p=camera.position,v=roadMotion.value;
-  if(!(dt>0)||!hasEye){eyeVelocity.set(0,0);v.set(0,0,0);lastEye.copy(p);hasEye=!!camera;stats.motion=0;return;}
+  if(!(dt>0)||!hasEye){eyeVelocity.set(0,0);v.set(0,0,0);roadPace.value=0;lastEye.copy(p);hasEye=!!camera;stats.motion=0;return;}
   const vx=(p.x-lastEye.x)/dt,vz=(p.z-lastEye.z)/dt;lastEye.copy(p);
   // Faster than any car (a reposition or a camera cut): start again from rest.
   if(Math.hypot(vx,vz)>120)eyeVelocity.set(0,0);else eyeVelocity.lerp({x:vx,y:vz},1-Math.exp(-dt/.15));
   const speed=eyeVelocity.length(),weight=strength*THREE.MathUtils.smoothstep(speed,12,45);
+  roadPace.value=THREE.MathUtils.smoothstep(speed,10,34);
   // The map units are world metres / 2.
   v.set(eyeVelocity.x*SHUTTER*.5,eyeVelocity.y*SHUTTER*.5,weight);stats.motion=+weight.toFixed(3);
  }
@@ -848,5 +930,5 @@ normal=normalize(tbn*asphaltN);
  function setWetness(value,rain=value){ROAD_WEATHER.roadWetness.value=Math.max(0,Math.min(1,value||0));ROAD_WEATHER.roadRain.value=Math.max(0,Math.min(1,rain||0));stats.wetness=ROAD_WEATHER.roadWetness.value;}
  // The rings' clock (seconds; the game's, so a pause holds them).
  function tickRain(dt){ROAD_WEATHER.roadTime.value=(ROAD_WEATHER.roadTime.value+dt)%1000;}
- return {material,geometry,setQuality,cloneMaterial,setMotion,setWetness,tickRain,stats};
+ return {material,geometry,setQuality,cloneMaterial,apronMaterial,gravelMaterial,tone:asphaltTone(data),setMotion,setWetness,tickRain,stats};
 }

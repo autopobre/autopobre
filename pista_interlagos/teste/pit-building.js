@@ -40,6 +40,13 @@ export function createPitBuildings({pit,c,lerp,at,root,obstacles,textures,labels
  const railGlass=new THREE.MeshStandardMaterial({name:'Terraco_vidro',color:0xcfe6ee,roughness:.05,metalness:.2,transparent:true,opacity:.28,depthWrite:false,side:THREE.DoubleSide});
  const steel=mat('Aco_cobertura',0xdde1e4,{metalness:.55,roughness:.38});
  const membrane=new THREE.MeshStandardMaterial({name:'Cobertura_membrana',color:0xf4f3ee,emissive:0x2c2c29,roughness:.75,side:THREE.DoubleSide});
+ // A thin coated cloth: the sun on its far side comes through it, warm and soft (from the lane the canopies' undersides
+ // were flat grey boards). Values only, the light's own (night and rain dim it with the sun).
+ membrane.onBeforeCompile=shader=>{shader.fragmentShader=shader.fragmentShader.replace('#include <lights_fragment_end>',`#include <lights_fragment_end>
+#if NUM_DIR_LIGHTS > 0
+ reflectedLight.directDiffuse+=diffuseColor.rgb*vec3(1.0,.97,.9)*directionalLights[0].color*max(dot(-normal,directionalLights[0].direction),0.0)*(.3*RECIPROCAL_PI);
+#endif`);};
+ membrane.customProgramCacheKey=()=>'cobertura-translucida-v1';
  const parts={block:[],frames:[],doors:[],glass:[],rail:[],steel:[],canopy:[],inside:[],floor:[],gear:[],lamps:[]},signs=[];
  // Inside the teams' garages: painted walls, the floor, the team's gear (vertex colours) and the lamps under the slab.
  const insideWall=mat('Garagem_paredes',0xd3d5d0,{roughness:.85}),insideFloor=mat('Garagem_piso',0x7f8487,{roughness:.5,metalness:.05});

@@ -343,6 +343,8 @@ function build(data,{ground,mobile=false,cars,walker}={}){
  const fxMaterial=new THREE.ShaderMaterial({name:'Fauna_sombras_ondas',uniforms:fxU,transparent:true,depthWrite:false,blending:THREE.CustomBlending,blendSrc:THREE.OneFactor,blendDst:THREE.OneMinusSrcAlphaFactor,blendSrcAlpha:THREE.ZeroFactor,blendDstAlpha:THREE.OneFactor,polygonOffset:true,polygonOffsetFactor:-2,polygonOffsetUnits:-2,
   vertexShader:`attribute vec3 aFx;varying vec2 vUv;varying vec2 vFx;void main(){vUv=vec2(uv.x*.5+aFx.z,uv.y);vFx=aFx.xy;gl_Position=projectionMatrix*modelViewMatrix*instanceMatrix*vec4(position,1.);}`,
   fragmentShader:`uniform sampler2D map;uniform float uNight;varying vec2 vUv;varying vec2 vFx;void main(){vec4 t=texture2D(map,vUv);gl_FragColor=vec4(vec3(.62,.66,.64)*t.r*vFx.y*(1.-.85*uNight),t.g*vFx.x*(1.-.5*uNight));}`});
+ // (kept on the material: clearing the circuit, main.js, disposes it)
+ fxMaterial.shadowMap=fxU.map.value;
  const fxMesh=new THREE.InstancedMesh(fxGeo,fxMaterial,FXN);fxMesh.name='Fauna_sombras_ondas';fxMesh.instanceMatrix.setUsage(THREE.DynamicDrawUsage);fxMesh.count=0;fxMesh.renderOrder=1;root.add(fxMesh);
  const tris=g=>g.index.count/3;
  Object.assign(stats,{drawCalls:3,trianglesCapybara:tris(capyGeo),trianglesCaiman:tris(caimanGeo),maxCapybaras:MAXC,

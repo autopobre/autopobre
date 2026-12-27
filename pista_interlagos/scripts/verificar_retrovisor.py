@@ -1,4 +1,4 @@
-from browser_config import browser_executable, browser_args, wait_js, open_menu, race_options, enter_track, wait_race_start
+from browser_config import browser_executable, browser_args, wait_js, open_menu, race_options, enter_track, wait_race_start, scene_hooks
 from pathlib import Path
 from playwright.sync_api import sync_playwright
 import json,math
@@ -30,6 +30,20 @@ MIRROR_GRID_JS='''()=>import('three').then(THREE=>new Promise(resolve=>{
    for(let y=0;y<h;y+=2)for(let x=0;x<w;x+=2){const i=(y*w+x)*4,g=Math.floor((h-1-y)/h*4)*8+Math.floor(x/w*8);grid[g]+=(v(i)+v(i+1)+v(i+2))/3;n[g]++;}
    pictures.push(grid.map((s,i)=>s/n[i]));}
   old?.call(this,renderer,scene,camera);};}))'''
+# The small mirror at the top of the outside views (main.js HUD_MIRROR), shown and hidden three times, a third of its rhythm
+# apart each: frame by frame, whether it shows and the frame its picture is of.
+HUD_JS='''()=>new Promise(resolve=>{
+ const select=document.querySelector('#camera'),set=v=>{select.value=v;select.dispatchEvent(new Event('change'));},rows=[],turns={5:'chase',14:'tv',19:'chase',28:'tv',33:'chase'};let n=0;set('tv');
+ function tick(){const i=interlagos.cockpitInfo();rows.push({frame:i.renderedFrame,mirror:i.mirrorFrame,shown:document.body.classList.contains('hud-mirror')});
+  if(turns[++n])set(turns[n]);if(n<46)requestAnimationFrame(tick);else resolve(rows);}
+ requestAnimationFrame(tick);})'''
+# How many of the circuit's materials take another program for the mirror's picture than for the main one, a frame apart.
+TWICE_JS='''()=>import('three').then(THREE=>new Promise(resolve=>{
+ const proto=THREE.Scene.prototype,old=proto.onAfterRender,inUse=new Map();
+ proto.onAfterRender=function(renderer,scene,camera){old?.call(this,renderer,scene,camera);const t=renderer.getRenderTarget(),mirror=!!t&&!t.isMainView&&t.width>4*t.height;
+  if(!mirror&&(!inUse.size||!(t?.isMainView)))return;const now=m=>renderer.properties.get(m).currentProgram;
+  if(mirror){inUse.clear();scene.traverseVisible(o=>{if(o.isMesh)for(const m of [o.material].flat())if(now(m))inUse.set(m,now(m));});return;}
+  proto.onAfterRender=old;let two=0;for(const [m,program] of inUse)if(now(m)!==program)two++;resolve({materials:inUse.size,two});};}))'''
 TRUNK='Tampa_porta_malas_DOBRADICA'
 with sync_playwright() as p:
  browser=p.chromium.launch(executable_path=browser_executable(),headless=True,args=browser_args())
@@ -48,7 +62,7 @@ with sync_playwright() as p:
   return all(f['frame']==f['mirror'] and math.dist(f['eye'],[-.65,1.14,0])<1e-6 for f in frames) and len(set(f['frame'] for f in frames))==len(frames)
  try:
   # The free race starts behind the car; switch to the interior on track.
-  open_menu(page);enter_track(page);page.click('#cockpitButton')
+  open_menu(page);enter_track(page);scene_hooks(page);page.click('#cockpitButton')
   frames=sample();check('every_cockpit_frame_has_fresh_reflection',synced(frames))
   # Door mirrors (side-mirrors.js): both glasses drawn in the cockpit, from the driver's eye looking ahead.
   doors=page.evaluate('interlagos.cockpitInfo().sideMirrors');snap=page.evaluate('interlagos.cameraSnapshot()')
@@ -78,8 +92,11 @@ with sync_playwright() as p:
   page.screenshot(path=str(ROOT/'renders/retrovisor_sincronizado.png'))
   page.keyboard.press('KeyP');page.evaluate('interlagos.reposition(800)');frames=sample(3)
   check('paused_reposition_refreshes_immediately',synced(frames) and frames[0]['clock']==frames[-1]['clock'])
+  # The broadcast camera has no mirror on screen; the views behind the car have the small one (Alto: every frame).
+  race_options(page,camera='tv');frames=sample(4)
+  check('tv_view_skips_mirror_render',len(set(f['mirror'] for f in frames))==1 and frames[-1]['frame']>frames[0]['frame'])
   race_options(page,camera='chase');frames=sample(4)
-  check('external_view_skips_mirror_render',len(set(f['mirror'] for f in frames))==1 and frames[-1]['frame']>frames[0]['frame'])
+  check('small_mirror_live_behind_the_car',page.evaluate("document.body.classList.contains('hud-mirror')") and frames[-1]['mirror']>frames[0]['mirror'])
   doors=page.evaluate('interlagos.cockpitInfo().sideMirrors');check('door_mirrors_hidden_outside',not doors['live'] and not any(doors['visible']))
   outside=page.evaluate(GLASS_JS);check('nothing_else_skips_occlusion',outside['level']!='full' or outside['marked']==0)
   race_options(page,camera='cockpit');frames=sample(3)
@@ -87,6 +104,16 @@ with sync_playwright() as p:
   race_options(page,livery='seiva_danilo');frames=sample(3)
   check('second_livery_synchronized',synced(frames))
   doors=page.evaluate('interlagos.cockpitInfo().sideMirrors');check('door_mirrors_follow_livery',doors['count']==2 and doors['live'] and all(doors['visible']))
+  # Baixo redraws the small mirror every third frame, and at once on the frame it comes back: never another moment's picture.
+  page.evaluate("()=>{interlagosGraficos.set({level:'baixo'});return true;}");page.wait_for_timeout(1500);wait_js(page,'!interlagosGraficos.info().compiling')
+  race_options(page,camera='chase');wait_js(page,"document.body.classList.contains('hud-mirror')")
+  rows=page.evaluate(HUD_JS);report['small_mirror']=rows
+  first=[b for a,b in zip(rows,rows[1:]) if b['shown'] and not a['shown']];held=[(a,b) for a,b in zip(rows,rows[1:]) if a['shown'] and b['shown']]
+  check('small_mirror_fresh_when_it_shows',len(first)==3 and all(r['mirror']==r['frame'] for r in first))
+  check('small_mirror_every_third_frame',len(held)>20 and all(b['mirror']==(b['frame'] if b['frame']%3==0 else a['mirror']) for a,b in held if b['frame']==a['frame']+1))
+  # Its picture takes the programs of the main one: seventy of its own, built with the race under way, froze integrated video for 2 s.
+  twice=page.evaluate(TWICE_JS);report['programs']=twice
+  check('mirror_shares_the_picture_s_programs',twice['materials']>40 and twice['two']==0)
   check('no_browser_or_shader_errors',not report['errors']);report['passed']=True
  finally:
   report.setdefault('passed',False);(ROOT/'dados/validacao_retrovisor.json').write_text(json.dumps(report,indent=2),encoding='utf-8');print(json.dumps(report,indent=2),flush=True);browser.close()

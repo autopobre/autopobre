@@ -44,6 +44,11 @@ for(const p of a){if(p[0]<895||p[0]>1080)continue;
   assert(top&&below&&top.point.y>below.point.y+.03,`grass shows through the gravel trap at s=${p[0].toFixed(0)} d=${d}`);
  }
 }
+// The paving beside the lap is one material (one draw), each vertex with its own tone, as wide as grass is kept off it.
+{
+ const paving=[];scene.traverse(o=>{if(/^(Acostamento_|Escape_)/.test(o.name))paving.push(o);});assert.equal(paving.length,4);assert.equal(new Set(paving.map(o=>o.material)).size,1);
+ for(const o of paving){const c=o.geometry.attributes.color,tones=new Set();for(let i=0;i<c.count;i++){const v=c.getX(i);assert(v>.05&&v<.3,'an asphalt tone: '+v);tones.add(v.toFixed(3));}assert(tones.size>40,'no flat grey');}
+}
 scene.traverse(o=>{o.geometry?.dispose();});
 const report=[];
 for(const active of [false,true]){

@@ -9,6 +9,7 @@ import argparse
 import hashlib
 import json
 from pathlib import Path
+import posixpath
 import re
 from publicacao import ROOT, PUBLIC_FILES, OPTIONAL_AUDIO, MULTIPLAYER, BANCADA, EDITOR, CONTA, PALPITES, PALPITES_NO_PRINCIPAL, DEV_PAGES, ROOM_SERVER, audio_manifest, contained_file, content_policy, security_headers
 
@@ -20,6 +21,8 @@ def build(multiplayer=False, conta=False):
         raise ValueError('dist must be a regular directory')
     retired_files = {'assets/audio/race2.mp3', 'assets/texturas/asfalto_base_v1.png',
                      'assets/texturas/asfalto_diff_v2.jpg', 'assets/texturas/asfalto_nor_gl_v2.jpg', 'assets/texturas/asfalto_rough_v2.jpg', 'assets/texturas/asfalto_grao_v1.jpg',
+                     'assets/texturas/asfalto_diff_v3.jpg', 'assets/texturas/asfalto_nor_gl_v3.jpg', 'assets/texturas/asfalto_rough_v3.jpg', 'assets/texturas/asfalto_grao_v2.jpg',
+                     'assets/texturas/grama_diff_v1.jpg', 'assets/texturas/grama_nor_gl_v1.jpg', 'assets/texturas/mato_diff_v1.jpg',
                      'assets/abertura/abertura_stevan_opala99.png', 'assets/abertura/desclassificado_v1.png',
                      'assets/abertura/logo_auto_pobre_racing.png', 'assets/abertura/logo_auto_pobre_racing.webp', 'assets/branding/old_stock_preparada_v1.png',
                      'assets/piloto/referencia_frente.png', 'assets/fusca_v3.glb',
@@ -64,6 +67,14 @@ def build(multiplayer=False, conta=False):
         if name.endswith('.js'):
             source = payload[name].decode('utf-8')
             payload[name] = module_import.sub(lambda m: m[1] + m[2] + '?v=' + version + m[3], source).encode('utf-8')
+            # Fail closed on an import that only resolves on this PC (node_modules, a file left out of the list): one
+            # missing module stops the whole game, and no check on the local server sees it.
+            wanted = [posixpath.normpath(posixpath.join(posixpath.dirname(name), m[2])) for m in module_import.finditer(source)]
+            wanted += ['vendor/three/examples/jsm/' + m for m in re.findall(r'''from\s*['"]three/addons/([^'"]+)['"]''', source)]
+            # (what this build leaves out on purpose is asked for behind its switch, never at the start)
+            missing = sorted(set(wanted) - payload.keys() - set(MULTIPLAYER) - set(CONTA) - set(PALPITES))
+            if missing:
+                raise ValueError(name + ' imports what is not published: ' + ', '.join(missing))
     html = payload['index.html'].decode('utf-8').replace('./node_modules/three/', './vendor/three/')
     html = re.sub(r'''((?:src|href)=["'][^"'?]+\.(?:js|css))(?:\?[^"']*)?(["'])''', lambda m: m[1] + '?v=' + version + m[2], html)
     policy = content_policy(html, multiplayer=multiplayer)
